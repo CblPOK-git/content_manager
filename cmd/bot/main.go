@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/signal"
 
 	"github.com/cblpok-git/content_manager/internal/config"
+	"github.com/cblpok-git/content_manager/internal/dotenv"
 	"github.com/cblpok-git/content_manager/internal/telegram"
 )
 
@@ -18,6 +21,11 @@ func main() {
 }
 
 func run() error {
+	err := dotenv.Load(".env")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("load dotenv: %w", err)
+	}
+
 	conf, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
