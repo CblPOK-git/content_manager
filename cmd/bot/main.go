@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/cblpok-git/content_manager/internal/config"
 	"github.com/cblpok-git/content_manager/internal/dotenv"
@@ -14,13 +17,14 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := run(logger); err != nil {
+		logger.Error("bot failed", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(logger *slog.Logger) error {
 	err := dotenv.Load(".env")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("load dotenv: %w", err)
@@ -30,20 +34,23 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	cli, err := telegram.New(conf.TelegramToken, conf.TelegramChatID)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	cli, err := telegram.New(ctx, conf.TelegramToken, conf.TelegramChatID)
 	if err != nil {
 		return fmt.Errorf("create tg client: %w", err)
 	}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	msgID, err := cli.SendText(ctx, "Hello, World!")
+	msgID, err := cli.SendText(sendCtx, "Hello, World!")
 	if err != nil {
 		return fmt.Errorf("send tg text: %w", err)
 	}
-
-	fmt.Println("message sent, msgID:", msgID)
+	logger.Info("message sent", "msg_id", msgID)
 
 	return nil
 }

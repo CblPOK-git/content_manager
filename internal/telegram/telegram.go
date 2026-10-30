@@ -12,18 +12,17 @@ type Client struct {
 	chatID int64
 }
 
-func New(token string, chatID int64) (*Client, error) {
-	b, err := bot.New(token)
+func New(ctx context.Context, token string, chatID int64) (*Client, error) {
+	b, err := bot.New(token, bot.WithSkipGetMe())
 	if err != nil {
 		return nil, fmt.Errorf("create bot: %w", err)
 	}
 
-	client := Client{
-		bot:    b,
-		chatID: chatID,
+	if _, err := b.GetMe(ctx); err != nil {
+		return nil, fmt.Errorf("get bot info: %w", err)
 	}
 
-	return &client, nil
+	return &Client{bot: b, chatID: chatID}, nil
 }
 
 func (c *Client) SendText(ctx context.Context, text string) (int, error) {

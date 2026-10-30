@@ -29,9 +29,8 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name:    "# skipped",
-			content: "#DOTENV_TEST_C=from_file\n",
-			preset:  map[string]string{"DOTENV_TEST_C": "from_env"},
-			want:    map[string]string{"DOTENV_TEST_C": "from_env"},
+			content: "#comment\nDOTENV_TEST_C=from_file",
+			want:    map[string]string{"DOTENV_TEST_C": "from_file"},
 		},
 		{
 			name:    "newline skipped",
