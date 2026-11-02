@@ -53,7 +53,7 @@ func run(logger *slog.Logger) error {
 	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	msgBody := "Hello, World!"
+	msgBody := "write msgID to postgres"
 
 	msgID, err := cli.SendText(sendCtx, msgBody)
 	if err != nil {
