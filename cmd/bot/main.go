@@ -13,6 +13,7 @@ import (
 
 	"github.com/cblpok-git/content_manager/internal/config"
 	"github.com/cblpok-git/content_manager/internal/dotenv"
+	"github.com/cblpok-git/content_manager/internal/storage"
 	"github.com/cblpok-git/content_manager/internal/telegram"
 )
 
@@ -43,13 +44,27 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("create tg client: %w", err)
 	}
 
+	s, err := storage.New(ctx, conf.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("create storage: %w", err)
+	}
+	defer s.Close()
+
 	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	msgID, err := cli.SendText(sendCtx, "Hello, World!")
+	msgBody := "Hello, World!"
+
+	msgID, err := cli.SendText(sendCtx, msgBody)
 	if err != nil {
 		return fmt.Errorf("send tg text: %w", err)
 	}
+
+	err = s.SaveSentMessage(ctx, conf.TelegramChatID, msgID, msgBody)
+	if err != nil {
+		return fmt.Errorf("save sent message: %w", err)
+	}
+
 	logger.Info("message sent", "msg_id", msgID)
 
 	return nil

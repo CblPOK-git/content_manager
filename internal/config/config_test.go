@@ -4,23 +4,40 @@ import "testing"
 
 func TestLoad(t *testing.T) {
 	tests := []struct {
-		name    string
-		token   string
-		chatID  string
-		wantErr bool
-		want    Config
+		name        string
+		token       string
+		chatID      string
+		databaseURL string
+		wantErr     bool
+		want        Config
 	}{
 		{
-			name:   "all set",
-			token:  "abc",
-			chatID: "-12345",
-			want:   Config{TelegramToken: "abc", TelegramChatID: -12345},
+			name:        "all set",
+			token:       "abc",
+			chatID:      "-12345",
+			databaseURL: "asdf",
+			want:        Config{TelegramToken: "abc", TelegramChatID: -12345, DatabaseURL: "asdf"},
 		},
 		{
-			name:    "token missing",
-			token:   "",
-			chatID:  "-12345",
-			wantErr: true,
+			name:        "token missing",
+			token:       "",
+			chatID:      "-12345",
+			databaseURL: "asdf",
+			wantErr:     true,
+		},
+		{
+			name:        "chatID missing",
+			token:       "abc",
+			chatID:      "",
+			databaseURL: "asdf",
+			wantErr:     true,
+		},
+		{
+			name:        "dbURL missing",
+			token:       "abc",
+			chatID:      "-12345",
+			databaseURL: "",
+			wantErr:     true,
 		},
 		{
 			name:    "chat id not a number",
@@ -34,6 +51,7 @@ func TestLoad(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("TELEGRAM_BOT_TOKEN", tt.token)
 			t.Setenv("TELEGRAM_CHAT_ID", tt.chatID)
+			t.Setenv("DATABASE_URL", tt.databaseURL)
 
 			got, err := Load()
 
