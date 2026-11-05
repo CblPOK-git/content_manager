@@ -1,0 +1,115 @@
+{
+  "posts": [
+    {
+      "id": 1,
+      "date": 1400000000,
+      "likes": 12,
+      "reposts": 3,
+      "views": null,
+      "comments": 4,
+      "event": null,
+      "is_ad": false,
+      "dir": "posts/000001",
+      "attachments": [{"type": "photo", "file": "photo_0.jpg"}],
+      "problems": [],
+      "is_repost": false,
+      "repost": null
+    },
+    {
+      "id": 2,
+      "date": 1400001000,
+      "likes": 7,
+      "reposts": 1,
+      "views": null,
+      "comments": 0,
+      "event": "обновило фотографию на странице",
+      "is_ad": false,
+      "dir": "posts/000002",
+      "attachments": [{"type": "photo", "file": "photo_0.jpg"}],
+      "problems": [],
+      "is_repost": false,
+      "repost": null
+    },
+    {
+      "id": 3,
+      "date": 1500000000,
+      "likes": 10,
+      "reposts": 1,
+      "views": 500,
+      "comments": 0,
+      "event": null,
+      "is_ad": false,
+      "dir": "posts/000003",
+      "attachments": [{"type": "photo", "file": "photo_0.jpg"}],
+      "problems": [],
+      "is_repost": true,
+      "repost": {
+        "date": 1499999000,
+        "from": -100,
+        "from_name": "Some Group",
+        "from_kind": "group",
+        "deleted": false,
+        "attachments": [
+          {"type": "photo", "file": "photo_1.jpg"},
+          {"type": "podcast", "file": "podcast_0.mp3", "artist": "Some Podcast", "title": "Выпуск 1", "duration": 3600},
+          {"type": "link", "url": "https://example.com/news", "title": "Новость", "description": null}
+        ],
+        "problems": [
+          {"type": "audio", "problem": "failed", "artist": "Other Artist", "title": "Other Song", "duration": 240, "url": null, "content_restricted": true}
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "date": 1500001000,
+      "likes": 5,
+      "reposts": 0,
+      "views": 0,
+      "comments": 2,
+      "event": null,
+      "is_ad": false,
+      "dir": "posts/000004",
+      "attachments": [
+        {"type": "audio", "file": "audio_0.mp3", "artist": "Some Artist", "title": "Some Song", "duration": 180},
+        {"type": "poll", "question": "Кошки или собаки?", "votes": 100, "multiple": false, "anonymous": false, "closed": false, "end_date": 0,
+         "answers": [
+           {"id": 1, "text": "Кошки", "votes": 29, "rate": 29},
+           {"id": 2, "text": "Собаки", "votes": 71, "rate": 71}
+         ]},
+        {"type": "link", "url": "https://example.com", "title": null, "description": null}
+      ],
+      "problems": [],
+      "is_repost": false,
+      "repost": null
+    },
+    {
+      "id": 5,
+      "date": 1500002000,
+      "likes": 1,
+      "reposts": 0,
+      "views": 100,
+      "comments": 0,
+      "event": null,
+      "is_ad": true,
+      "dir": "posts/000005",
+      "attachments": [
+        {"type": "photo", "file": "photo_0.jpg"},
+        {"type": "mini_app", "title": "Some App", "description": "Описание", "app_id": 1000, "owner_id": -200, "url": "https://vk.com/app1000"}
+      ],
+      "problems": [
+        {"type": "video", "problem": "unavailable", "title": "Видео недоступно", "duration": 0, "platform": null, "thumbnail": null}
+      ],
+      "is_repost": true,
+      "repost": {
+        "date": 1499000000,
+        "from": null,
+        "from_name": null,
+        "from_kind": "person",
+        "deleted": true,
+        "deleted_reason": "Пост удалён",
+        "attachments": [],
+        "problems": []
+      }
+    }
+  ]
+}

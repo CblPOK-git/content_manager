@@ -1,0 +1,136 @@
+package content
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+type Manifest struct {
+	Posts []Post `json:"posts"`
+}
+
+type Post struct {
+	ID          int64        `json:"id"`
+	Date        int64        `json:"date"`
+	Views       *int64       `json:"views"`
+	Likes       int64        `json:"likes"`
+	Comments    int64        `json:"comments"`
+	Reposts     int64        `json:"reposts"`
+	Dir         string       `json:"dir"`
+	IsRepost    bool         `json:"is_repost"`
+	Repost      *Repost      `json:"repost"`
+	Attachments []Attachment `json:"attachments"`
+	IsAd        bool         `json:"is_ad"`
+	Problems    []Problem    `json:"problems"`
+	Event       *string      `json:"event"`
+}
+
+type Attachment struct {
+	Type string `json:"type"`
+	File string `json:"file"`
+
+	// audio, podcast, doc, article, link
+	Title       string `json:"title"`
+	Artist      string `json:"artist"`
+	Duration    int    `json:"duration"`
+	URL         string `json:"url"`
+	Description string `json:"description"`
+
+	// poll
+	PollFields
+}
+
+type PollFields struct {
+	Question string       `json:"question"`
+	Votes    int          `json:"votes"`
+	Answers  []PollAnswer `json:"answers"`
+}
+
+type PollAnswer struct {
+	Text  string  `json:"text"`
+	Votes int     `json:"votes"`
+	Rate  float64 `json:"rate"`
+}
+
+type Repost struct {
+	Date          int64        `json:"date"`
+	From          *int64       `json:"from"`
+	FromName      *string      `json:"from_name"`
+	FromKind      string       `json:"from_kind"`
+	Deleted       bool         `json:"deleted"`
+	DeletedReason string       `json:"deleted_reason"`
+	Attachments   []Attachment `json:"attachments"`
+	Problems      []Problem    `json:"problems"`
+}
+
+type Problem struct {
+	Type    string `json:"type"`
+	Problem string `json:"problem"`
+	Title   string `json:"title"`
+}
+
+func Load(root string) (Manifest, error) {
+	data, err := os.ReadFile(filepath.Join(root, "manifest.json"))
+	if err != nil {
+		return Manifest{}, fmt.Errorf("read manifest: %w", err)
+	}
+	var m Manifest
+	err = json.Unmarshal(data, &m)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("unmarshal content manifest: %w", err)
+	}
+	return m, nil
+}
+
+func readOptional(fname string) (string, error) {
+	data, err := os.ReadFile(fname)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func ReadTexts(root string, p Post) (postText, repostText string, err error) {
+	postText, err = readOptional(filepath.Join(root, p.Dir, "text.txt"))
+	if err != nil {
+		return "", "", fmt.Errorf("read post text: %w", err)
+	}
+
+	if p.IsRepost {
+		repostText, err = readOptional(filepath.Join(root, p.Dir, "repost.txt"))
+		if err != nil {
+			return "", "", fmt.Errorf("read repost text: %w", err)
+		}
+	}
+
+	return postText, repostText, nil
+}
+
+// MissingFiles returns attachment files listed in the manifest but absent from the post folder
+func MissingFiles(root string, p Post) []string {
+	attachments := append([]Attachment{}, p.Attachments...)
+	if p.Repost != nil {
+		attachments = append(attachments, p.Repost.Attachments...)
+	}
+
+	var missing []string
+
+	for _, a := range attachments {
+		if a.File == "" {
+			continue
+		}
+
+		_, err := os.Stat(filepath.Join(root, p.Dir, a.File))
+		if err != nil {
+			missing = append(missing, a.File+": not found")
+		}
+	}
+	return missing
+}

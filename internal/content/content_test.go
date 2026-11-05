@@ -1,0 +1,173 @@
+package content
+
+import (
+	"slices"
+	"testing"
+)
+
+// Маленький экспорт в testdata/export:
+//
+//	1 — обычный пост: текст и фото, views: null
+//	2 — event (смена авы): только фото, без текста
+//	3 — репост группы: своё фото; у оригинала фото, подкаст, ссылка без файла и проблемное аудио
+//	4 — аудио, опрос и ссылка; у опроса и ссылки файлов нет по природе
+//	5 — реклама, репост удалённого поста от человека; фото в манифесте есть, а папки поста нет;
+//	    mini_app без файла; проблемное видео
+const testRoot = "testdata/export"
+
+func TestLoad(t *testing.T) {
+	m, err := Load(testRoot)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(m.Posts) != 5 {
+		t.Fatalf("got %d posts, want 5", len(m.Posts))
+	}
+
+	p1 := m.Posts[0]
+	if p1.ID != 1 || p1.Likes != 12 || p1.Dir != "posts/000001" {
+		t.Errorf("post 1 basic fields: %+v", p1)
+	}
+	if p1.Views != nil {
+		t.Errorf("post 1 views = %d, want nil", *p1.Views)
+	}
+	if p1.Repost != nil {
+		t.Errorf("post 1 repost = %+v, want nil", p1.Repost)
+	}
+	if p1.Event != nil {
+		t.Errorf("post 1 event = %q, want nil", *p1.Event)
+	}
+
+	p2 := m.Posts[1]
+	if p2.Event == nil || *p2.Event != "обновило фотографию на странице" {
+		t.Errorf("post 2 event = %v, want avatar change", p2.Event)
+	}
+
+	p3 := m.Posts[2]
+	if p3.Views == nil || *p3.Views != 500 {
+		t.Errorf("post 3 views = %v, want 500", p3.Views)
+	}
+	if p3.Repost == nil {
+		t.Fatal("post 3 repost is nil")
+	}
+	if p3.Repost.FromName == nil || *p3.Repost.FromName != "Some Group" {
+		t.Errorf("post 3 repost from_name = %v, want Some Group", p3.Repost.FromName)
+	}
+	if got := attachmentTypes(p3.Repost.Attachments); !slices.Equal(got, []string{"photo", "podcast", "link"}) {
+		t.Errorf("post 3 repost attachment types = %q", got)
+	}
+	podcast := p3.Repost.Attachments[1]
+	if podcast.File != "podcast_0.mp3" || podcast.Artist != "Some Podcast" || podcast.Duration != 3600 {
+		t.Errorf("post 3 podcast = %+v", podcast)
+	}
+	link := p3.Repost.Attachments[2]
+	if link.URL != "https://example.com/news" || link.Description != "" {
+		t.Errorf("post 3 link = %+v, want url and empty description from null", link)
+	}
+	if len(p3.Repost.Problems) != 1 || p3.Repost.Problems[0].Type != "audio" || p3.Repost.Problems[0].Problem != "failed" {
+		t.Errorf("post 3 repost problems = %+v, want one failed audio", p3.Repost.Problems)
+	}
+
+	p4 := m.Posts[3]
+	if got := attachmentTypes(p4.Attachments); !slices.Equal(got, []string{"audio", "poll", "link"}) {
+		t.Fatalf("post 4 attachment types = %q", got)
+	}
+	audio := p4.Attachments[0]
+	if audio.Artist != "Some Artist" || audio.Title != "Some Song" || audio.Duration != 180 {
+		t.Errorf("post 4 audio = %+v", audio)
+	}
+	poll := p4.Attachments[1]
+	if poll.Question != "Кошки или собаки?" || poll.Votes != 100 || len(poll.Answers) != 2 {
+		t.Errorf("post 4 poll = %+v", poll)
+	} else if a := poll.Answers[1]; a.Text != "Собаки" || a.Votes != 71 || a.Rate != 71 {
+		t.Errorf("post 4 poll answer 1 = %+v", a)
+	}
+
+	p5 := m.Posts[4]
+	if !p5.IsAd {
+		t.Error("post 5 is_ad = false, want true")
+	}
+	if p5.Repost == nil || p5.Repost.From != nil || !p5.Repost.Deleted || p5.Repost.DeletedReason != "Пост удалён" {
+		t.Errorf("post 5 repost = %+v, want deleted person repost with nil from", p5.Repost)
+	}
+	if len(p5.Problems) != 1 || p5.Problems[0].Problem != "unavailable" || p5.Problems[0].Title != "Видео недоступно" {
+		t.Errorf("post 5 problems = %+v, want one unavailable video", p5.Problems)
+	}
+}
+
+func attachmentTypes(as []Attachment) []string {
+	var types []string
+	for _, a := range as {
+		types = append(types, a.Type)
+	}
+	return types
+}
+
+func TestLoadMissingManifest(t *testing.T) {
+	if _, err := Load(t.TempDir()); err == nil {
+		t.Fatal("expected error, got nil")
+	}
+}
+
+func TestReadTexts(t *testing.T) {
+	m, err := Load(testRoot)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+
+	tests := []struct {
+		name       string
+		post       Post
+		wantPost   string
+		wantRepost string
+	}{
+		{"own text only", m.Posts[0], "Первый пост\n", ""},
+		{"event without text", m.Posts[1], "", ""},
+		{"repost with both texts", m.Posts[2], "Свой текст репоста\n", "Текст оригинала\n"},
+		{"text with poll", m.Posts[3], "Кошки или собаки?\n", ""},
+		{"no post dir at all", m.Posts[4], "", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotPost, gotRepost, err := ReadTexts(testRoot, tt.post)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if gotPost != tt.wantPost {
+				t.Errorf("post text = %q, want %q", gotPost, tt.wantPost)
+			}
+			if gotRepost != tt.wantRepost {
+				t.Errorf("repost text = %q, want %q", gotRepost, tt.wantRepost)
+			}
+		})
+	}
+}
+
+func TestMissingFiles(t *testing.T) {
+	m, err := Load(testRoot)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		post Post
+		want []string
+	}{
+		{"all files present", m.Posts[0], nil},
+		{"event photo present", m.Posts[1], nil},
+		{"repost: own and original files present, link has no file", m.Posts[2], nil},
+		{"poll and link have no files", m.Posts[3], nil},
+		{"file listed but absent; mini_app has no file", m.Posts[4], []string{"photo_0.jpg: not found"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := MissingFiles(testRoot, tt.post)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
