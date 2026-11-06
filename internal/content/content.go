@@ -39,6 +39,7 @@ type Attachment struct {
 	Duration    int    `json:"duration"`
 	URL         string `json:"url"`
 	Description string `json:"description"`
+	Animation   bool   `json:"animation"`
 
 	// poll
 	PollFields
