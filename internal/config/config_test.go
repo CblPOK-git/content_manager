@@ -8,6 +8,7 @@ func TestLoad(t *testing.T) {
 		token       string
 		chatID      string
 		databaseURL string
+		contentRoot string
 		wantErr     bool
 		want        Config
 	}{
@@ -16,7 +17,15 @@ func TestLoad(t *testing.T) {
 			token:       "abc",
 			chatID:      "-12345",
 			databaseURL: "asdf",
-			want:        Config{TelegramToken: "abc", TelegramChatID: -12345, DatabaseURL: "asdf"},
+			contentRoot: "/data/export",
+			want:        Config{TelegramToken: "abc", TelegramChatID: -12345, DatabaseURL: "asdf", ContentRoot: "/data/export"},
+		},
+		{
+			name:        "content root defaults when unset",
+			token:       "abc",
+			chatID:      "-12345",
+			databaseURL: "asdf",
+			want:        Config{TelegramToken: "abc", TelegramChatID: -12345, DatabaseURL: "asdf", ContentRoot: "content"},
 		},
 		{
 			name:        "token missing",
@@ -52,6 +61,7 @@ func TestLoad(t *testing.T) {
 			t.Setenv("TELEGRAM_BOT_TOKEN", tt.token)
 			t.Setenv("TELEGRAM_CHAT_ID", tt.chatID)
 			t.Setenv("DATABASE_URL", tt.databaseURL)
+			t.Setenv("CONTENT_ROOT", tt.contentRoot)
 
 			got, err := Load()
 

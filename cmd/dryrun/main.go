@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"log/slog"
 	"os"
@@ -20,7 +21,10 @@ func main() {
 }
 
 func run() error {
-	m, err := content.Load("content")
+	root := flag.String("content", content.DefaultRoot, "path to the export directory")
+	flag.Parse()
+
+	m, err := content.Load(*root)
 	if err != nil {
 		return fmt.Errorf("content load: %w", err)
 	}
@@ -48,12 +52,12 @@ func run() error {
 			examples["ads"] = p.ID
 			continue
 		}
-		text, repost, err := content.ReadTexts("content", p)
+		text, repost, err := content.ReadTexts(*root, p)
 		if err != nil {
 			fail(err.Error(), p.ID)
 			continue
 		}
-		msgs, err := render.Plan("content", p, text, repost, loc)
+		msgs, err := render.Plan(*root, p, text, repost, loc)
 		if err != nil {
 			_, reason, found := strings.Cut(err.Error(), ": ")
 			if found {

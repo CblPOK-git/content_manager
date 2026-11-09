@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 )
 
+const DefaultRoot = "content"
+
 type Manifest struct {
 	Posts []Post `json:"posts"`
 }

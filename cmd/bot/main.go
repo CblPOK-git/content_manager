@@ -55,23 +55,19 @@ func run(logger *slog.Logger) error {
 	sendCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	manifest, err := content.Load("content/")
+	manifest, err := content.Load(conf.ContentRoot)
 	if err != nil {
 		return fmt.Errorf("load content: %w", err)
 	}
 
-	// for i, p := range manifest.Posts {
-	// 	fmt.Printf("Post %d: %+v\n\n", i, p)
-	// }
-	//24, 6, 58 video
-	Nr := 7
+	Nr := 0
 	p := manifest.Posts[Nr]
-	missing := content.MissingFiles("content/", p)
+	missing := content.MissingFiles(conf.ContentRoot, p)
 	if missing != nil {
-		return fmt.Errorf("missing media in post %d: %w", Nr, err)
+		return fmt.Errorf("post %d: missing files: %v", p.ID, missing)
 	}
 
-	text, _, err := content.ReadTexts("content/", p)
+	text, _, err := content.ReadTexts(conf.ContentRoot, p)
 	if err != nil {
 		return fmt.Errorf("read post text: %w", err)
 	}
@@ -81,7 +77,7 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("time load location: %w", err)
 	}
 
-	plan, err := render.Plan("content/", p, text, "", loc)
+	plan, err := render.Plan(conf.ContentRoot, p, text, "", loc)
 	if err != nil {
 		return fmt.Errorf("render plan failed for post %d: %w", Nr, err)
 	}

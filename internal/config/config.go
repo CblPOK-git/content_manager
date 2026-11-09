@@ -5,18 +5,26 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+
+	"github.com/cblpok-git/content_manager/internal/content"
 )
 
 type Config struct {
 	TelegramToken  string
 	TelegramChatID int64
 	DatabaseURL    string
+	ContentRoot    string
 }
 
 func Load() (Config, error) {
 	token := os.Getenv("TELEGRAM_BOT_TOKEN")
 	if token == "" {
 		return Config{}, errors.New("TELEGRAM_BOT_TOKEN is not set")
+	}
+
+	contentRoot := os.Getenv("CONTENT_ROOT")
+	if contentRoot == "" {
+		contentRoot = content.DefaultRoot
 	}
 
 	databaseURL := os.Getenv("DATABASE_URL")
@@ -33,6 +41,7 @@ func Load() (Config, error) {
 		TelegramToken:  token,
 		TelegramChatID: chatID,
 		DatabaseURL:    databaseURL,
+		ContentRoot:    contentRoot,
 	}
 
 	return conf, nil
