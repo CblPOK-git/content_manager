@@ -70,6 +70,7 @@ func TestPlan(t *testing.T) {
 		wantErr   bool
 		wantKind  Kind
 		wantFiles []string // file names relative to the post dir
+		wantText  string   // expected message text; empty means Caption(post, text)
 	}{
 		{
 			name:      "fixture 1: photo with text",
@@ -111,6 +112,27 @@ func TestPlan(t *testing.T) {
 			post:      inline(photo("photo_0.jpg"), content.Attachment{Type: "video", File: "video_0.mp4"}),
 			wantKind:  KindAlbum,
 			wantFiles: []string{"photo_0.jpg", "video_0.mp4"},
+		},
+		{
+			name:      "single video without text: title goes into caption",
+			post:      inline(content.Attachment{Type: "video", File: "video_0.mp4", Title: "My video"}),
+			wantKind:  KindVideo,
+			wantFiles: []string{"video_0.mp4"},
+			wantText:  "My video\n2014-05-13 16:53 · ❤️ 0 · 📢 0 · 💬 0",
+		},
+		{
+			name:      "single video with text: title is not added",
+			post:      inline(content.Attachment{Type: "video", File: "video_0.mp4", Title: "My video"}),
+			text:      "Look at this",
+			wantKind:  KindVideo,
+			wantFiles: []string{"video_0.mp4"},
+		},
+		{
+			name:      "single video without text and title: no leading newline",
+			post:      inline(content.Attachment{Type: "video", File: "video_0.mp4"}),
+			wantKind:  KindVideo,
+			wantFiles: []string{"video_0.mp4"},
+			wantText:  "2014-05-13 16:53 · ❤️ 0 · 📢 0 · 💬 0",
 		},
 		{
 			name:      "single animation",
@@ -155,7 +177,7 @@ func TestPlan(t *testing.T) {
 
 			if tt.wantErr {
 				if err == nil {
-					t.Fatalf("expected error, got %d message(s) of kind %d", len(msgs), msgs[0].Kind)
+					t.Fatalf("expected error, got %d message(s) of kind %v", len(msgs), msgs[0].Kind)
 				}
 				return
 			}
@@ -168,10 +190,14 @@ func TestPlan(t *testing.T) {
 
 			msg := msgs[0]
 			if msg.Kind != tt.wantKind {
-				t.Errorf("kind = %d, want %d", msg.Kind, tt.wantKind)
+				t.Errorf("kind = %v, want %v", msg.Kind, tt.wantKind)
 			}
-			if want := Caption(tt.post, tt.text, time.UTC); msg.Text != want {
-				t.Errorf("text = %q, want caption %q", msg.Text, want)
+			wantText := tt.wantText
+			if wantText == "" {
+				wantText = Caption(tt.post, tt.text, time.UTC)
+			}
+			if msg.Text != wantText {
+				t.Errorf("text = %q, want %q", msg.Text, wantText)
 			}
 
 			if len(msg.Files) != len(tt.wantFiles) {
@@ -184,5 +210,14 @@ func TestPlan(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestKindString(t *testing.T) {
+	if got := KindAlbum.String(); got != "album" {
+		t.Errorf("KindAlbum.String() = %q, want album", got)
+	}
+	if got := Kind(99).String(); got != "Kind(99)" {
+		t.Errorf("Kind(99).String() = %q, want Kind(99)", got)
 	}
 }

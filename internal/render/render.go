@@ -57,9 +57,32 @@ type Message struct {
 	Files []File
 }
 
+func (k Kind) String() string {
+	switch k {
+	case KindText:
+		return "text"
+	case KindPhoto:
+		return "photo"
+	case KindVideo:
+		return "video"
+	case KindAlbum:
+		return "album"
+	case KindAudio:
+		return "audio"
+	case KindAnimation:
+		return "animation"
+	case KindDocument:
+		return "document"
+	case KindRich:
+		return "rich"
+	default:
+		return fmt.Sprintf("Kind(%d)", int(k))
+	}
+}
+
 func Plan(root string, p content.Post, postText, repostText string, loc *time.Location) ([]Message, error) {
 	if p.Repost != nil {
-		return nil, fmt.Errorf("post %d: not supported yet", p.ID)
+		return nil, fmt.Errorf("post %d: reposts not supported yet", p.ID)
 	}
 
 	caption := Caption(p, postText, loc)
@@ -79,7 +102,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		case "video":
 			kind = KindVideo
 			file = File{Path: path, Type: a.Type, Title: a.Title}
-			if len(postText) == 0 {
+			if len(postText) == 0 && a.Title != "" {
 				caption = a.Title + "\n" + caption
 			}
 		case "audio":
@@ -97,12 +120,12 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 				file = File{Path: path, Type: a.Type, Title: a.Title}
 			}
 		default:
-			return nil, fmt.Errorf("post %d: not supported yet", p.ID)
+			return nil, fmt.Errorf("post %d: unsupported attachment: %s", p.ID, a.Type)
 		}
 		files = append(files, file)
 	} else {
 		if len(p.Attachments) > 10 {
-			return nil, fmt.Errorf("post %d: not supported yet", p.ID)
+			return nil, fmt.Errorf("post %d: too many attachments, richText not supported yet", p.ID)
 		} else {
 			for _, a := range p.Attachments {
 				path := filepath.Join(root, p.Dir, a.File)
@@ -113,7 +136,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 				case "video":
 					file = File{Path: path, Type: a.Type, Title: a.Title}
 				default:
-					return nil, fmt.Errorf("post %d: not supported yet", p.ID)
+					return nil, fmt.Errorf("post %d: mixed attachments, richText not supported yet", p.ID)
 				}
 				files = append(files, file)
 			}
@@ -126,7 +149,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 	}
 	if utf8.RuneCountInString(caption) > limit {
 		// TODO: fall back to rich message
-		return nil, fmt.Errorf("post %d: text too long for kind %d: not supported yet", p.ID, kind)
+		return nil, fmt.Errorf("post %d: text too long for kind %v: richText not supported yet", p.ID, kind)
 	}
 	msg := Message{kind, caption, files}
 	msgs := []Message{}
