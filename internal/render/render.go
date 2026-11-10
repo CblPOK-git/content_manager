@@ -116,10 +116,6 @@ func telegramify(a content.Attachment) (MediaType, error) {
 }
 
 func Plan(root string, p content.Post, postText, repostText string, loc *time.Location) ([]Message, error) {
-	if p.Repost != nil {
-		return nil, fmt.Errorf("post %d: reposts not supported yet", p.ID)
-	}
-
 	rawText := postText // rich messages convert VK markup on their own, into markdown links
 	postText = vkmarkup.ToPlain(postText)
 	repostText = vkmarkup.ToPlain(repostText)
@@ -210,18 +206,44 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 	if utf8.RuneCountInString(caption) > limit {
 		kind = KindRich
 	}
+	if p.Repost != nil {
+		kind = KindRich
+	}
 	if kind == KindRich {
 		// media links in attachment order, then the escaped caption
 		var b strings.Builder
 		for _, f := range files {
-			fmt.Fprintf(&b, "![](tg://%s?id=%s)\n", f.Type, f.ID)
+			fmt.Fprintf(&b, "![](tg://%s?id=%s)\n\n", f.Type, f.ID) // media must be a separate block
 		}
 		escaped := make([]string, len(lines))
 		for i, l := range lines {
 			escaped[i] = vkmarkup.StripMarkdown(l)
 		}
 		text := Caption(p, withLines(vkmarkup.ToRich(rawText), escaped), loc)
-		text = strings.ReplaceAll(text, "\n", "\\\n") // hard line breaks: markdown joins single newlines
+		if p.Repost != nil {
+			text = "----- конец репоста -----\n" + text
+			for i, a := range p.Repost.Attachments {
+				tgType, err := telegramify(a)
+				if err != nil {
+					return nil, fmt.Errorf("post %d: %w", p.ID, err)
+				}
+				fmt.Printf("repost attachment: %s\n", tgType)
+				repostAttachment := File{Path: filepath.Join(root, p.Dir, a.File), Type: tgType, Title: a.Title, Artist: a.Artist, ID: "m" + strconv.Itoa(100+i)}
+				files = append(files, repostAttachment)
+				text = fmt.Sprintf("\n![](tg://%s?id=%s)\n\n", repostAttachment.Type, repostAttachment.ID) + text
+			}
+			if p.Repost.Deleted {
+				text = "[" + p.Repost.DeletedReason + "]\n" + text
+			} else {
+				text = repostText + "\n" + text
+			}
+			if p.Repost.FromName != nil {
+				text = "----- repost from " + *p.Repost.FromName + " -----\n" + text
+			} else {
+				text = "----- " + "repost from NULL" + " -----\n" + text
+			}
+		}
+		text = hardBreaks(text) // markdown joins single newlines
 		b.WriteString(text)
 		caption = b.String()
 	}
@@ -243,4 +265,21 @@ func withLines(text string, lines []string) string {
 		return strings.Join(lines, "\n")
 	}
 	return text + "\n\n" + strings.Join(lines, "\n")
+}
+
+// hardBreaks turns single newlines into markdown hard line breaks ("\" + newline).
+// Blank lines stay blank: they separate paragraphs and media blocks, and rich
+// messages accept media only as a separate block.
+func hardBreaks(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := 0; i < len(lines)-1; i++ {
+		if lines[i] != "" && lines[i+1] != "" && !isMediaLink(lines[i]) && !isMediaLink(lines[i+1]) {
+			lines[i] += `\`
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func isMediaLink(line string) bool {
+	return strings.HasPrefix(line, "![](tg://")
 }

@@ -177,7 +177,7 @@ func TestPlan(t *testing.T) {
 			wantKind:  KindRich,
 			wantFiles: []string{"photo_0.jpg"},
 			wantIDs:   []string{"m0"},
-			wantText:  "![](tg://photo?id=m0)\n" + richCaption(strings.Repeat("а", 2000)),
+			wantText:  "![](tg://photo?id=m0)\n\n" + richCaption(strings.Repeat("а", 2000)),
 		},
 		{
 			name:     "rich: text over 4096 without attachments",
@@ -195,7 +195,7 @@ func TestPlan(t *testing.T) {
 			wantFiles: []string{"video_0.mp4", "doc_1.docx"},
 			wantIDs:   []string{"m0", "m1"},
 			wantTypes: []MediaType{MediaVideo, MediaDocument},
-			wantText:  "![](tg://video?id=m0)\n![](tg://document?id=m1)\n" + richCaption("Hi"),
+			wantText:  "![](tg://video?id=m0)\n\n![](tg://document?id=m1)\n\n" + richCaption("Hi"),
 		},
 		{
 			name:      "rich: photo and podcast, podcast is tg://audio",
@@ -203,7 +203,7 @@ func TestPlan(t *testing.T) {
 			wantKind:  KindRich,
 			wantFiles: []string{"photo_0.jpg", "podcast_1.mp3"},
 			wantIDs:   []string{"m0", "m1"},
-			wantText:  "![](tg://photo?id=m0)\n![](tg://audio?id=m1)\n" + richCaption(""),
+			wantText:  "![](tg://photo?id=m0)\n\n![](tg://audio?id=m1)\n\n" + richCaption(""),
 		},
 		{
 			// gif documents are rejected inside rich, so the animation goes as a video
@@ -213,7 +213,7 @@ func TestPlan(t *testing.T) {
 			wantFiles: []string{"photo_0.jpg", "doc_1.mp4"},
 			wantIDs:   []string{"m0", "m1"},
 			wantTypes: []MediaType{MediaPhoto, MediaVideo},
-			wantText:  "![](tg://photo?id=m0)\n![](tg://video?id=m1)\n" + richCaption(""),
+			wantText:  "![](tg://photo?id=m0)\n\n![](tg://video?id=m1)\n\n" + richCaption(""),
 		},
 		{
 			name:      "rich: markdown characters in text are escaped",
@@ -222,7 +222,7 @@ func TestPlan(t *testing.T) {
 			wantKind:  KindRich,
 			wantFiles: []string{"photo_0.jpg", "audio_1.mp3"},
 			wantIDs:   []string{"m0", "m1"},
-			wantText:  "![](tg://photo?id=m0)\n![](tg://audio?id=m1)\n" + richCaption(`2\*2 = 4, snake\_case`),
+			wantText:  "![](tg://photo?id=m0)\n\n![](tg://audio?id=m1)\n\n" + richCaption(`2\*2 = 4, snake\_case`),
 		},
 		{
 			name:      "rich: alias becomes clickable title, plain text gets text and url",
@@ -230,7 +230,7 @@ func TestPlan(t *testing.T) {
 			text:      "жми [#alias|сюда|https://e.com/a_b]",
 			wantKind:  KindRich,
 			wantFiles: []string{"photo_0.jpg", "audio_1.mp3"},
-			wantText:  "![](tg://photo?id=m0)\n![](tg://audio?id=m1)\n" + richCaption("жми [сюда](https://e.com/a_b)"),
+			wantText:  "![](tg://photo?id=m0)\n\n![](tg://audio?id=m1)\n\n" + richCaption("жми [сюда](https://e.com/a_b)"),
 		},
 		{
 			name:      "plain: alias as text and url",
@@ -246,9 +246,9 @@ func TestPlan(t *testing.T) {
 			wantKind:  KindRich,
 			wantFiles: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"},
 			wantIDs:   []string{"m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10"},
-			wantText: "![](tg://photo?id=m0)\n![](tg://photo?id=m1)\n![](tg://photo?id=m2)\n![](tg://photo?id=m3)\n" +
-				"![](tg://photo?id=m4)\n![](tg://photo?id=m5)\n![](tg://photo?id=m6)\n![](tg://photo?id=m7)\n" +
-				"![](tg://photo?id=m8)\n![](tg://photo?id=m9)\n![](tg://photo?id=m10)\n" + richCaption(""),
+			wantText: "![](tg://photo?id=m0)\n\n![](tg://photo?id=m1)\n\n![](tg://photo?id=m2)\n\n![](tg://photo?id=m3)\n\n" +
+				"![](tg://photo?id=m4)\n\n![](tg://photo?id=m5)\n\n![](tg://photo?id=m6)\n\n![](tg://photo?id=m7)\n\n" +
+				"![](tg://photo?id=m8)\n\n![](tg://photo?id=m9)\n\n![](tg://photo?id=m10)\n\n" + richCaption(""),
 		},
 		{
 			// single attachment too: a long caption turns it into rich with telegram type names
@@ -259,7 +259,7 @@ func TestPlan(t *testing.T) {
 			wantFiles: []string{"doc_0.pdf"},
 			wantIDs:   []string{"m0"},
 			wantTypes: []MediaType{MediaDocument},
-			wantText:  "![](tg://document?id=m0)\n" + richCaption(strings.Repeat("а", 2000)),
+			wantText:  "![](tg://document?id=m0)\n\n" + richCaption(strings.Repeat("а", 2000)),
 		},
 	}
 
@@ -311,11 +311,11 @@ func TestPlan(t *testing.T) {
 	}
 }
 
-// richCaption is the caption of the inline test post as it appears in rich markdown:
-// every newline is a hard line break.
+// richCaption is the caption of the inline test post as it appears in rich markdown,
+// with hard line breaks.
 func richCaption(text string) string {
 	p := content.Post{Date: 1400000000}
-	return strings.ReplaceAll(Caption(p, text, time.UTC), "\n", "\\\n")
+	return hardBreaks(Caption(p, text, time.UTC))
 }
 
 func TestKindString(t *testing.T) {
@@ -324,5 +324,29 @@ func TestKindString(t *testing.T) {
 	}
 	if got := Kind(99).String(); got != "Kind(99)" {
 		t.Errorf("Kind(99).String() = %q, want Kind(99)", got)
+	}
+}
+
+func TestHardBreaks(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", ""},
+		{"single line", "a", "a"},
+		{"single newline", "a\nb", "a\\\nb"},
+		{"trailing newline", "a\n", "a\n"},
+		{"blank line stays blank", "a\n\nb", "a\n\nb"},
+		{"lines and paragraph", "a\nb\n\nc\nd", "a\\\nb\n\nc\\\nd"},
+		{"media link untouched", "a\n\n![](tg://video?id=m0)\n\nb", "a\n\n![](tg://video?id=m0)\n\nb"},
+		{"no break glued to media link", "a\n![](tg://photo?id=m0)\nb", "a\n![](tg://photo?id=m0)\nb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hardBreaks(tt.in); got != tt.want {
+				t.Errorf("hardBreaks(%q)\n got  %q\n want %q", tt.in, got, tt.want)
+			}
+		})
 	}
 }
