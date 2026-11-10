@@ -69,8 +69,10 @@ func TestPlan(t *testing.T) {
 		text      string
 		wantErr   bool
 		wantKind  Kind
-		wantFiles []string // file names relative to the post dir
-		wantText  string   // expected message text; empty means Caption(post, text)
+		wantFiles []string    // file names relative to the post dir
+		wantText  string      // expected message text; empty means Caption(post, text)
+		wantIDs   []string    // rich media ids; nil means not checked
+		wantTypes []MediaType // file types passed to telegram; nil means not checked
 	}{
 		{
 			name:      "fixture 1: photo with text",
@@ -91,6 +93,7 @@ func TestPlan(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			// poll and link have no file: they must become text, not rich media
 			name:    "fixture 4: audio + poll + link is not supported yet",
 			post:    m.Posts[3],
 			wantErr: true,
@@ -147,27 +150,93 @@ func TestPlan(t *testing.T) {
 			wantFiles: []string{"doc_0.pdf"},
 		},
 		{
-			name:    "photo with caption over 1024 is not supported yet",
-			post:    inline(photo("photo_0.jpg")),
-			text:    strings.Repeat("а", 2000),
-			wantErr: true,
-		},
-		{
 			name:     "text up to 4096 fits a text message",
 			post:     inline(),
 			text:     strings.Repeat("а", 3000),
 			wantKind: KindText,
 		},
 		{
-			name:    "text over 4096 is not supported yet",
-			post:    inline(),
-			text:    strings.Repeat("а", 5000),
-			wantErr: true,
+			name:      "ten photos still fit an album",
+			post:      inline(photo("1"), photo("2"), photo("3"), photo("4"), photo("5"), photo("6"), photo("7"), photo("8"), photo("9"), photo("10")),
+			wantKind:  KindAlbum,
+			wantFiles: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"},
+		},
+
+		// rich messages: media links on top in attachment order, then escaped caption
+		{
+			name:      "rich: photo with caption over 1024",
+			post:      inline(photo("photo_0.jpg")),
+			text:      strings.Repeat("а", 2000),
+			wantKind:  KindRich,
+			wantFiles: []string{"photo_0.jpg"},
+			wantIDs:   []string{"m0"},
+			wantText:  "![](tg://photo?id=m0)\n" + richCaption(strings.Repeat("а", 2000)),
 		},
 		{
-			name:    "eleven photos are not supported yet",
-			post:    inline(photo("1"), photo("2"), photo("3"), photo("4"), photo("5"), photo("6"), photo("7"), photo("8"), photo("9"), photo("10"), photo("11")),
-			wantErr: true,
+			name:     "rich: text over 4096 without attachments",
+			post:     inline(),
+			text:     strings.Repeat("а", 5000),
+			wantKind: KindRich,
+			wantText: richCaption(strings.Repeat("а", 5000)),
+		},
+		{
+			// video + docx, doc must become tg://document
+			name:      "rich: video and document",
+			post:      inline(content.Attachment{Type: "video", File: "video_0.mp4"}, content.Attachment{Type: "doc", File: "doc_1.docx"}),
+			text:      "Hi",
+			wantKind:  KindRich,
+			wantFiles: []string{"video_0.mp4", "doc_1.docx"},
+			wantIDs:   []string{"m0", "m1"},
+			wantTypes: []MediaType{MediaVideo, MediaDocument},
+			wantText:  "![](tg://video?id=m0)\n![](tg://document?id=m1)\n" + richCaption("Hi"),
+		},
+		{
+			name:      "rich: photo and podcast, podcast is tg://audio",
+			post:      inline(photo("photo_0.jpg"), content.Attachment{Type: "podcast", File: "podcast_1.mp3"}),
+			wantKind:  KindRich,
+			wantFiles: []string{"photo_0.jpg", "podcast_1.mp3"},
+			wantIDs:   []string{"m0", "m1"},
+			wantText:  "![](tg://photo?id=m0)\n![](tg://audio?id=m1)\n" + richCaption(""),
+		},
+		{
+			// gif documents are rejected inside rich, so the animation goes as a video
+			name:      "rich: animation next to photo is sent as video",
+			post:      inline(photo("photo_0.jpg"), content.Attachment{Type: "doc", File: "doc_1.mp4", Animation: true}),
+			wantKind:  KindRich,
+			wantFiles: []string{"photo_0.jpg", "doc_1.mp4"},
+			wantIDs:   []string{"m0", "m1"},
+			wantTypes: []MediaType{MediaPhoto, MediaVideo},
+			wantText:  "![](tg://photo?id=m0)\n![](tg://video?id=m1)\n" + richCaption(""),
+		},
+		{
+			name:      "rich: markdown characters in text are escaped",
+			post:      inline(photo("photo_0.jpg"), content.Attachment{Type: "audio", File: "audio_1.mp3"}),
+			text:      "2*2 = 4, snake_case",
+			wantKind:  KindRich,
+			wantFiles: []string{"photo_0.jpg", "audio_1.mp3"},
+			wantIDs:   []string{"m0", "m1"},
+			wantText:  "![](tg://photo?id=m0)\n![](tg://audio?id=m1)\n" + richCaption(`2\*2 = 4, snake\_case`),
+		},
+		{
+			name:      "rich: eleven photos",
+			post:      inline(photo("1"), photo("2"), photo("3"), photo("4"), photo("5"), photo("6"), photo("7"), photo("8"), photo("9"), photo("10"), photo("11")),
+			wantKind:  KindRich,
+			wantFiles: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"},
+			wantIDs:   []string{"m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10"},
+			wantText: "![](tg://photo?id=m0)\n![](tg://photo?id=m1)\n![](tg://photo?id=m2)\n![](tg://photo?id=m3)\n" +
+				"![](tg://photo?id=m4)\n![](tg://photo?id=m5)\n![](tg://photo?id=m6)\n![](tg://photo?id=m7)\n" +
+				"![](tg://photo?id=m8)\n![](tg://photo?id=m9)\n![](tg://photo?id=m10)\n" + richCaption(""),
+		},
+		{
+			// single attachment too: a long caption turns it into rich with telegram type names
+			name:      "rich: single document with caption over 1024",
+			post:      inline(content.Attachment{Type: "doc", File: "doc_0.pdf"}),
+			text:      strings.Repeat("а", 2000),
+			wantKind:  KindRich,
+			wantFiles: []string{"doc_0.pdf"},
+			wantIDs:   []string{"m0"},
+			wantTypes: []MediaType{MediaDocument},
+			wantText:  "![](tg://document?id=m0)\n" + richCaption(strings.Repeat("а", 2000)),
 		},
 	}
 
@@ -208,9 +277,21 @@ func TestPlan(t *testing.T) {
 				if f.Path != want {
 					t.Errorf("file %d path = %q, want %q", i, f.Path, want)
 				}
+				if tt.wantIDs != nil && f.ID != tt.wantIDs[i] {
+					t.Errorf("file %d id = %q, want %q", i, f.ID, tt.wantIDs[i])
+				}
+				if tt.wantTypes != nil && f.Type != tt.wantTypes[i] {
+					t.Errorf("file %d type = %q, want %q", i, f.Type, tt.wantTypes[i])
+				}
 			}
 		})
 	}
+}
+
+// richCaption is the caption of the inline test post as it appears in rich markdown.
+func richCaption(text string) string {
+	p := content.Post{Date: 1400000000}
+	return Caption(p, text, time.UTC)
 }
 
 func TestKindString(t *testing.T) {

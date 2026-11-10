@@ -3,11 +3,13 @@ package render
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/cblpok-git/content_manager/internal/content"
+	"github.com/cblpok-git/content_manager/internal/vkmarkup"
 )
 
 func Caption(p content.Post, text string, loc *time.Location) string {
@@ -44,11 +46,23 @@ const (
 	KindRich
 )
 
+// MediaType is a Telegram media type: the tg://<type>?id= scheme in rich
+// markdown and the InputMedia kind in telegram.
+type MediaType string
+
+const (
+	MediaPhoto    MediaType = "photo"
+	MediaVideo    MediaType = "video"
+	MediaAudio    MediaType = "audio"
+	MediaDocument MediaType = "document"
+)
+
 type File struct {
 	Path   string // full path to file
-	Type   string // photo, video, audio, ...
+	Type   MediaType
 	Title  string // audio and docs
 	Artist string
+	ID     string // rich message only: media id referenced from markdown as tg://photo?id=<ID>
 }
 
 type Message struct {
@@ -80,10 +94,34 @@ func (k Kind) String() string {
 	}
 }
 
+// telegramify maps a manifest attachment to the Telegram media type used in
+// File.Type and in rich markdown links (tg://<type>?id=...).
+// Gifs become video: gif documents are rejected inside rich messages.
+func telegramify(a content.Attachment) (MediaType, error) {
+	switch a.Type {
+	case "photo":
+		return MediaPhoto, nil
+	case "video":
+		return MediaVideo, nil
+	case "audio", "podcast":
+		return MediaAudio, nil
+	case "doc":
+		if a.Animation {
+			return MediaVideo, nil
+		}
+		return MediaDocument, nil
+	default:
+		return "", fmt.Errorf("unsupported attachment: %s", a.Type)
+	}
+}
+
 func Plan(root string, p content.Post, postText, repostText string, loc *time.Location) ([]Message, error) {
 	if p.Repost != nil {
 		return nil, fmt.Errorf("post %d: reposts not supported yet", p.ID)
 	}
+
+	postText = vkmarkup.StripBlur(postText)
+	repostText = vkmarkup.StripBlur(repostText)
 
 	caption := Caption(p, postText, loc)
 	var kind Kind
@@ -94,52 +132,43 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		kind = KindText
 	} else if len(p.Attachments) == 1 {
 		a := p.Attachments[0]
-		path := filepath.Join(root, p.Dir, a.File)
-		switch a.Type {
-		case "photo":
+		tgType, err := telegramify(a)
+		if err != nil {
+			return nil, fmt.Errorf("post %d: %w", p.ID, err)
+		}
+		file = File{Path: filepath.Join(root, p.Dir, a.File), Type: tgType, Title: a.Title, Artist: a.Artist, ID: "m0"}
+		switch tgType {
+		case MediaPhoto:
 			kind = KindPhoto
-			file = File{Path: path, Type: a.Type}
-		case "video":
+		case MediaVideo:
 			kind = KindVideo
-			file = File{Path: path, Type: a.Type, Title: a.Title}
-			if len(postText) == 0 && a.Title != "" {
-				caption = a.Title + "\n" + caption
-			}
-		case "audio":
-			kind = KindAudio
-			file = File{Path: path, Type: a.Type, Title: a.Title, Artist: a.Artist}
-		case "podcast":
-			kind = KindAudio
-			file = File{Path: path, Type: a.Type, Title: a.Title, Artist: a.Artist}
-		case "doc":
 			if a.Animation {
 				kind = KindAnimation
-				file = File{Path: path, Type: a.Type, Title: a.Title}
-			} else {
-				kind = KindDocument
-				file = File{Path: path, Type: a.Type, Title: a.Title}
+			} else if len(postText) == 0 && a.Title != "" {
+				caption = a.Title + "\n" + caption
 			}
-		default:
-			return nil, fmt.Errorf("post %d: unsupported attachment: %s", p.ID, a.Type)
+		case MediaAudio:
+			kind = KindAudio
+		case MediaDocument:
+			kind = KindDocument
 		}
 		files = append(files, file)
 	} else {
+		kind = KindAlbum
 		if len(p.Attachments) > 10 {
-			return nil, fmt.Errorf("post %d: too many attachments, richText not supported yet", p.ID)
-		} else {
-			for _, a := range p.Attachments {
-				path := filepath.Join(root, p.Dir, a.File)
-				kind = KindAlbum
-				switch a.Type {
-				case "photo":
-					file = File{Path: path, Type: a.Type, Title: a.Title}
-				case "video":
-					file = File{Path: path, Type: a.Type, Title: a.Title}
-				default:
-					return nil, fmt.Errorf("post %d: mixed attachments, richText not supported yet", p.ID)
-				}
-				files = append(files, file)
+			kind = KindRich
+		}
+		for i, a := range p.Attachments {
+			tgType, err := telegramify(a)
+			if err != nil {
+				return nil, fmt.Errorf("post %d: %w", p.ID, err)
 			}
+			// photos and videos fit an album, anything else needs rich
+			if tgType != MediaPhoto && tgType != MediaVideo || a.Animation {
+				kind = KindRich
+			}
+			file = File{Path: filepath.Join(root, p.Dir, a.File), Type: tgType, Title: a.Title, Artist: a.Artist, ID: "m" + strconv.Itoa(i)}
+			files = append(files, file)
 		}
 	}
 
@@ -148,9 +177,18 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		limit = 4096
 	}
 	if utf8.RuneCountInString(caption) > limit {
-		// TODO: fall back to rich message
-		return nil, fmt.Errorf("post %d: text too long for kind %v: richText not supported yet", p.ID, kind)
+		kind = KindRich
 	}
+	if kind == KindRich {
+		// media links in attachment order, then the escaped caption
+		var b strings.Builder
+		for _, f := range files {
+			fmt.Fprintf(&b, "![](tg://%s?id=%s)\n", f.Type, f.ID)
+		}
+		b.WriteString(vkmarkup.StripMarkdown(caption))
+		caption = b.String()
+	}
+
 	msg := Message{kind, caption, files}
 	msgs := []Message{}
 	msgs = append(msgs, msg)

@@ -153,9 +153,9 @@ func (c *Client) sendAlbum(ctx context.Context, files []render.File, caption str
 		}
 
 		switch file.Type {
-		case "photo":
+		case render.MediaPhoto:
 			media = append(media, &models.InputMediaPhoto{Media: attach, MediaAttachment: f, Caption: itemCaption})
-		case "video":
+		case render.MediaVideo:
 			media = append(media, &models.InputMediaVideo{Media: attach, MediaAttachment: f, Caption: itemCaption})
 		default:
 			return 0, fmt.Errorf("got wrong type %s in photo+video album", file.Type)
@@ -173,6 +173,57 @@ func (c *Client) sendAlbum(ctx context.Context, files []render.File, caption str
 	}
 
 	return msgs[0].ID, nil
+}
+
+// sendRich sends a rich message (Bot API 10.1+). The markdown references every
+// file by its ID, e.g. ![](tg://photo?id=m0). Animations must arrive as "video":
+// gif documents are rejected inside rich messages.
+func (c *Client) sendRich(ctx context.Context, markdown string, files []render.File) (int, error) {
+	var media []models.InputRichMessageMedia
+
+	for _, file := range files {
+		if file.ID == "" {
+			return 0, fmt.Errorf("rich media %s: empty id", file.Path)
+		}
+		fmt.Printf("file id %s\n", file.ID)
+
+		f, err := os.Open(file.Path)
+		if err != nil {
+			return 0, fmt.Errorf("open rich media: %w", err)
+		}
+		defer f.Close()
+
+		// Telegram keeps the attach name as the file name, so it needs the extension
+		attach := "attach://" + file.ID + filepath.Ext(file.Path)
+		fmt.Printf("attach %s\n", attach)
+
+		var m models.InputMedia
+		switch file.Type {
+		case render.MediaPhoto:
+			m = &models.InputMediaPhoto{Media: attach, MediaAttachment: f}
+		case render.MediaVideo:
+			m = &models.InputMediaVideo{Media: attach, MediaAttachment: f}
+		case render.MediaAudio:
+			m = &models.InputMediaAudio{Media: attach, MediaAttachment: f, Title: file.Title, Performer: file.Artist}
+		case render.MediaDocument:
+			m = &models.InputMediaDocument{Media: attach, MediaAttachment: f}
+		default:
+			return 0, fmt.Errorf("rich media %s: unsupported type %q", file.Path, file.Type)
+		}
+		media = append(media, models.InputRichMessageMedia{ID: file.ID, Media: m})
+	}
+
+	msg, err := c.bot.SendRichMessage(ctx, &bot.SendRichMessageParams{
+		ChatID: c.chatID,
+		RichMessage: models.InputRichMessage{
+			Markdown: markdown,
+			Media:    media,
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("send rich message: %w", err)
+	}
+	return msg.ID, nil
 }
 
 func (c *Client) Send(ctx context.Context, msgPlan render.Message) (int, error) {
@@ -193,6 +244,8 @@ func (c *Client) Send(ctx context.Context, msgPlan render.Message) (int, error) 
 		msgID, err = c.sendDocument(ctx, msgPlan.Files[0].Path, msgPlan.Files[0].Title, msgPlan.Text)
 	case render.KindAlbum:
 		msgID, err = c.sendAlbum(ctx, msgPlan.Files, msgPlan.Text)
+	case render.KindRich:
+		msgID, err = c.sendRich(ctx, msgPlan.Text, msgPlan.Files)
 	default:
 		return 0, fmt.Errorf("attachment type is not supported yet")
 	}
