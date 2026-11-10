@@ -120,18 +120,49 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		return nil, fmt.Errorf("post %d: reposts not supported yet", p.ID)
 	}
 
-	postText = vkmarkup.StripBlur(postText)
-	repostText = vkmarkup.StripBlur(repostText)
+	rawText := postText // rich messages convert VK markup on their own, into markdown links
+	postText = vkmarkup.ToPlain(postText)
+	repostText = vkmarkup.ToPlain(repostText)
 
-	caption := Caption(p, postText, loc)
 	var kind Kind
 	var files []File
 	var file File
 
-	if len(p.Attachments) == 0 {
+	var media []content.Attachment
+	var lines []string
+	for _, a := range p.Attachments {
+		switch a.Type {
+		case "photo", "video", "audio", "podcast", "doc":
+			media = append(media, a)
+		case "poll":
+			lines = append(lines, "📊 "+a.PollFields.Question+" ("+strconv.Itoa(a.PollFields.Votes)+" проголосовало)")
+			for _, pa := range a.PollFields.Answers {
+				bar := strings.Repeat("▮", int(pa.Rate/5))
+				lines = append(lines, fmt.Sprintf("%s %.0f%% | %s", bar, pa.Rate, pa.Text))
+			}
+		case "link":
+			// maybe reuse vkmarkup? turn link into [#alias|text|url]
+			// do nothing for now, text already contains link, attachment will be useful in richtext
+			// todo handle properly when handling urls in richText
+		// case "article": //todo
+		case "mini_app":
+			lines = append(lines, "attachment_type: mini_app")
+			lines = append(lines, "title: "+a.Title)
+			if a.Description != "" {
+				lines = append(lines, "description: "+a.Description)
+			}
+			lines = append(lines, "url: "+a.URL)
+		default:
+			return nil, fmt.Errorf("post %d: unsupported attachment: %s", p.ID, a.Type)
+		}
+	}
+
+	caption := Caption(p, withLines(postText, lines), loc)
+
+	if len(media) == 0 {
 		kind = KindText
-	} else if len(p.Attachments) == 1 {
-		a := p.Attachments[0]
+	} else if len(media) == 1 {
+		a := media[0]
 		tgType, err := telegramify(a)
 		if err != nil {
 			return nil, fmt.Errorf("post %d: %w", p.ID, err)
@@ -155,10 +186,10 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		files = append(files, file)
 	} else {
 		kind = KindAlbum
-		if len(p.Attachments) > 10 {
+		if len(media) > 10 {
 			kind = KindRich
 		}
-		for i, a := range p.Attachments {
+		for i, a := range media {
 			tgType, err := telegramify(a)
 			if err != nil {
 				return nil, fmt.Errorf("post %d: %w", p.ID, err)
@@ -185,7 +216,13 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		for _, f := range files {
 			fmt.Fprintf(&b, "![](tg://%s?id=%s)\n", f.Type, f.ID)
 		}
-		b.WriteString(vkmarkup.StripMarkdown(caption))
+		escaped := make([]string, len(lines))
+		for i, l := range lines {
+			escaped[i] = vkmarkup.StripMarkdown(l)
+		}
+		text := Caption(p, withLines(vkmarkup.ToRich(rawText), escaped), loc)
+		text = strings.ReplaceAll(text, "\n", "\\\n") // hard line breaks: markdown joins single newlines
+		b.WriteString(text)
 		caption = b.String()
 	}
 
@@ -194,4 +231,16 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 	msgs = append(msgs, msg)
 
 	return msgs, nil
+}
+
+// withLines appends attachment lines (poll, link, mini app) to the post text,
+// separated by a blank line; no separator when either part is empty.
+func withLines(text string, lines []string) string {
+	if len(lines) == 0 {
+		return text
+	}
+	if text == "" {
+		return strings.Join(lines, "\n")
+	}
+	return text + "\n\n" + strings.Join(lines, "\n")
 }

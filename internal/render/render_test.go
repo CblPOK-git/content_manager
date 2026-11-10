@@ -94,9 +94,16 @@ func TestPlan(t *testing.T) {
 		},
 		{
 			// poll and link have no file: they must become text, not rich media
-			name:    "fixture 4: audio + poll + link is not supported yet",
-			post:    m.Posts[3],
-			wantErr: true,
+			// poll becomes text lines; the link attachment is not rendered yet
+			name:      "fixture 4: audio + poll + link",
+			post:      m.Posts[3],
+			text:      "Кошки или собаки?\n",
+			wantKind:  KindAudio,
+			wantFiles: []string{"audio_0.mp3"},
+			wantText: Caption(m.Posts[3], "Кошки или собаки?\n\n\n"+
+				"📊 Кошки или собаки? (100 проголосовало)\n"+
+				"▮▮▮▮▮ 29% | Кошки\n"+
+				"▮▮▮▮▮▮▮▮▮▮▮▮▮▮ 71% | Собаки", time.UTC),
 		},
 		{
 			name:     "no attachments: text message",
@@ -218,6 +225,22 @@ func TestPlan(t *testing.T) {
 			wantText:  "![](tg://photo?id=m0)\n![](tg://audio?id=m1)\n" + richCaption(`2\*2 = 4, snake\_case`),
 		},
 		{
+			name:      "rich: alias becomes clickable title, plain text gets text and url",
+			post:      inline(photo("photo_0.jpg"), content.Attachment{Type: "audio", File: "audio_1.mp3"}),
+			text:      "жми [#alias|сюда|https://e.com/a_b]",
+			wantKind:  KindRich,
+			wantFiles: []string{"photo_0.jpg", "audio_1.mp3"},
+			wantText:  "![](tg://photo?id=m0)\n![](tg://audio?id=m1)\n" + richCaption("жми [сюда](https://e.com/a_b)"),
+		},
+		{
+			name:      "plain: alias as text and url",
+			post:      inline(photo("photo_0.jpg")),
+			text:      "жми [#alias|сюда|https://e.com/a_b]",
+			wantKind:  KindPhoto,
+			wantFiles: []string{"photo_0.jpg"},
+			wantText:  Caption(inline(), "жми сюда https://e.com/a_b", time.UTC),
+		},
+		{
 			name:      "rich: eleven photos",
 			post:      inline(photo("1"), photo("2"), photo("3"), photo("4"), photo("5"), photo("6"), photo("7"), photo("8"), photo("9"), photo("10"), photo("11")),
 			wantKind:  KindRich,
@@ -288,10 +311,11 @@ func TestPlan(t *testing.T) {
 	}
 }
 
-// richCaption is the caption of the inline test post as it appears in rich markdown.
+// richCaption is the caption of the inline test post as it appears in rich markdown:
+// every newline is a hard line break.
 func richCaption(text string) string {
 	p := content.Post{Date: 1400000000}
-	return Caption(p, text, time.UTC)
+	return strings.ReplaceAll(Caption(p, text, time.UTC), "\n", "\\\n")
 }
 
 func TestKindString(t *testing.T) {
