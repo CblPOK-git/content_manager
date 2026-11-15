@@ -116,18 +116,8 @@ func telegramify(a content.Attachment) (MediaType, error) {
 	}
 }
 
-func Plan(root string, p content.Post, postText, repostText string, loc *time.Location) ([]Message, error) {
-	rawText := postText // rich messages convert VK markup on their own, into markdown links
-	postText = vkmarkup.ToPlain(postText)
-	repostText = vkmarkup.ToPlain(repostText)
-
-	var kind Kind
-	var files []File
-	var file File
-
-	var media []content.Attachment
-	var lines []string
-	for _, a := range p.Attachments {
+func splitAttachments(atts []content.Attachment, problems []content.Problem) (media []content.Attachment, lines []string, err error) {
+	for _, a := range atts {
 		switch a.Type {
 		case "photo", "video", "audio", "podcast", "doc":
 			media = append(media, a)
@@ -138,6 +128,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 				lines = append(lines, fmt.Sprintf("%s %.0f%% | %s", bar, pa.Rate, pa.Text))
 			}
 		case "link":
+			lines = append(lines, a.URL)
 			// maybe reuse vkmarkup? turn link into [#alias|text|url]
 			// do nothing for now, text already contains link, attachment will be useful in richtext
 			// todo handle properly when handling urls in richText
@@ -150,8 +141,24 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 			}
 			lines = append(lines, "url: "+a.URL)
 		default:
-			return nil, fmt.Errorf("post %d: unsupported attachment: %s", p.ID, a.Type)
+			return nil, nil, fmt.Errorf("unsupported attachment: %s", a.Type)
 		}
+	}
+	return media, lines, nil
+}
+
+func Plan(root string, p content.Post, postText, repostText string, loc *time.Location) ([]Message, error) {
+	rawText := postText // rich messages convert VK markup on their own, into markdown links
+	postText = vkmarkup.ToPlain(postText)
+	repostText = vkmarkup.ToPlain(repostText)
+
+	var kind Kind
+	var files []File
+	var file File
+
+	media, lines, err := splitAttachments(p.Attachments, p.Problems)
+	if err != nil {
+		return nil, fmt.Errorf("post %d: split post attachments: %w", p.ID, err)
 	}
 
 	caption := Caption(p, withLines(postText, lines), loc)
@@ -230,10 +237,19 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 			} else {
 				repostTextWithDeleted = repostText + "\n"
 			}
+
+			repostAttachments, repostLines, err := splitAttachments(p.Repost.Attachments, p.Repost.Problems)
+			if err != nil {
+				return nil, fmt.Errorf("post %d: split repost attachments: %w", p.ID, err)
+			}
+
+			for _, l := range repostLines {
+				repostTextWithDeleted = repostTextWithDeleted + "\n" + l
+			}
 			text = "\n\n" + htmlQuote(repostTextWithDeleted) + "\n\n" + text
 
 			var repostMedia strings.Builder
-			for i, a := range p.Repost.Attachments {
+			for i, a := range repostAttachments {
 				tgType, err := telegramify(a)
 				if err != nil {
 					return nil, fmt.Errorf("post %d: %w", p.ID, err)

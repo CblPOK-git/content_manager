@@ -73,6 +73,9 @@ func TestPlan(t *testing.T) {
 		wantText  string      // expected message text; empty means Caption(post, text)
 		wantIDs   []string    // rich media ids; nil means not checked
 		wantTypes []MediaType // file types passed to telegram; nil means not checked
+
+		repostText   string   // text of the reposted original
+		wantContains []string // substrings of the text; when set, the exact text is not checked
 	}{
 		{
 			name:      "fixture 1: photo with text",
@@ -88,9 +91,24 @@ func TestPlan(t *testing.T) {
 			wantFiles: []string{"photo_0.jpg"},
 		},
 		{
-			name:    "fixture 3: repost is not supported yet",
-			post:    m.Posts[2],
-			wantErr: true,
+			// repost layout is still changing, so only its parts are checked
+			name:       "fixture 3: repost of a group",
+			post:       m.Posts[2],
+			text:       "Свой текст репоста\n",
+			repostText: "Текст оригинала\n",
+			wantKind:   KindRich,
+			wantFiles:  []string{"photo_0.jpg", "photo_1.jpg", "podcast_0.mp3"},
+			wantIDs:    []string{"m0", "m100", "m101"},
+			wantTypes:  []MediaType{MediaPhoto, MediaPhoto, MediaAudio},
+			wantContains: []string{
+				"![](tg://photo?id=m0)\n\n",
+				"\n![](tg://photo?id=m100)\n\n",
+				"\n![](tg://audio?id=m101)\n\n",
+				"Some Group",
+				"Текст оригинала",
+				"https://example.com/news", // repost link attachment
+				"Свой текст репоста",
+			},
 		},
 		{
 			// poll and link have no file: they must become text, not rich media
@@ -103,7 +121,8 @@ func TestPlan(t *testing.T) {
 			wantText: Caption(m.Posts[3], "Кошки или собаки?\n\n\n"+
 				"📊 Кошки или собаки? (100 проголосовало)\n"+
 				"▮▮▮▮▮ 29% | Кошки\n"+
-				"▮▮▮▮▮▮▮▮▮▮▮▮▮▮ 71% | Собаки", time.UTC),
+				"▮▮▮▮▮▮▮▮▮▮▮▮▮▮ 71% | Собаки\n"+
+				"https://example.com", time.UTC),
 		},
 		{
 			name:     "no attachments: text message",
@@ -265,7 +284,7 @@ func TestPlan(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msgs, err := Plan(testRoot, tt.post, tt.text, "", time.UTC)
+			msgs, err := Plan(testRoot, tt.post, tt.text, tt.repostText, time.UTC)
 
 			if tt.wantErr {
 				if err == nil {
@@ -284,12 +303,20 @@ func TestPlan(t *testing.T) {
 			if msg.Kind != tt.wantKind {
 				t.Errorf("kind = %v, want %v", msg.Kind, tt.wantKind)
 			}
-			wantText := tt.wantText
-			if wantText == "" {
-				wantText = Caption(tt.post, tt.text, time.UTC)
-			}
-			if msg.Text != wantText {
-				t.Errorf("text = %q, want %q", msg.Text, wantText)
+			if tt.wantContains != nil {
+				for _, sub := range tt.wantContains {
+					if !strings.Contains(msg.Text, sub) {
+						t.Errorf("text does not contain %q\ntext: %q", sub, msg.Text)
+					}
+				}
+			} else {
+				wantText := tt.wantText
+				if wantText == "" {
+					wantText = Caption(tt.post, tt.text, time.UTC)
+				}
+				if msg.Text != wantText {
+					t.Errorf("text = %q, want %q", msg.Text, wantText)
+				}
 			}
 
 			if len(msg.Files) != len(tt.wantFiles) {
