@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"html"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -221,27 +222,36 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		}
 		text := Caption(p, withLines(vkmarkup.ToRich(rawText), escaped), loc)
 		if p.Repost != nil {
-			text = "----- конец репоста -----\n" + text
+			text = "\n\n---\n\n" + text
+			var repostTextWithDeleted string
+
+			if p.Repost.Deleted {
+				repostTextWithDeleted = "[" + p.Repost.DeletedReason + "]\n"
+			} else {
+				repostTextWithDeleted = repostText + "\n"
+			}
+			text = "\n\n" + htmlQuote(repostTextWithDeleted) + "\n\n" + text
+
+			var repostMedia strings.Builder
 			for i, a := range p.Repost.Attachments {
 				tgType, err := telegramify(a)
 				if err != nil {
 					return nil, fmt.Errorf("post %d: %w", p.ID, err)
 				}
-				fmt.Printf("repost attachment: %s\n", tgType)
 				repostAttachment := File{Path: filepath.Join(root, p.Dir, a.File), Type: tgType, Title: a.Title, Artist: a.Artist, ID: "m" + strconv.Itoa(100+i)}
 				files = append(files, repostAttachment)
-				text = fmt.Sprintf("\n![](tg://%s?id=%s)\n\n", repostAttachment.Type, repostAttachment.ID) + text
+				fmt.Fprintf(&repostMedia, "\n![](tg://%s?id=%s)\n\n", repostAttachment.Type, repostAttachment.ID)
 			}
-			if p.Repost.Deleted {
-				text = "[" + p.Repost.DeletedReason + "]\n" + text
-			} else {
-				text = repostText + "\n" + text
-			}
+			text = repostMedia.String() + text
+
+			var repostFromName string
 			if p.Repost.FromName != nil {
-				text = "----- repost from " + *p.Repost.FromName + " -----\n" + text
+				repostFromName = *p.Repost.FromName
 			} else {
-				text = "----- " + "repost from NULL" + " -----\n" + text
+				repostFromName = "NULL"
 			}
+			text = "\n\n<blockquote><cite>" + repostFromName + "</cite>repost from</blockquote>\n\n" + text
+			text = "\n\n---\n\n" + text
 		}
 		text = hardBreaks(text) // markdown joins single newlines
 		b.WriteString(text)
@@ -282,4 +292,14 @@ func hardBreaks(s string) string {
 
 func isMediaLink(line string) bool {
 	return strings.HasPrefix(line, "![](tg://")
+}
+
+// htmlQuote renders text as a rich message <blockquote>. Markdown is not parsed
+// inside HTML blocks, so line breaks become <br> instead of "\" and the text is
+// HTML-escaped instead of markdown-escaped. The result is a single line, so
+// hardBreaks leaves it alone.
+func htmlQuote(text string) string {
+	text = strings.TrimSpace(text)
+	text = strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")
+	return "<blockquote>" + text + "</blockquote>"
 }

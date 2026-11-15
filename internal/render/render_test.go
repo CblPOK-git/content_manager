@@ -350,3 +350,24 @@ func TestHardBreaks(t *testing.T) {
 		})
 	}
 }
+
+func TestHTMLQuote(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"single line", "hello", "<blockquote>hello</blockquote>"},
+		{"newlines become br", "a\nb\n\nc", "<blockquote>a<br>b<br><br>c</blockquote>"},
+		{"trailing newline trimmed", "a\n", "<blockquote>a</blockquote>"},
+		{"html escaped", `5 < 6 & "x"`, "<blockquote>5 &lt; 6 &amp; &#34;x&#34;</blockquote>"},
+		{"markdown chars kept as is", "snake_case *x*", "<blockquote>snake_case *x*</blockquote>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := htmlQuote(tt.in); got != tt.want {
+				t.Errorf("htmlQuote(%q)\n got  %q\n want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
