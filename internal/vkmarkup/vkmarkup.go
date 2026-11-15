@@ -93,7 +93,7 @@ func markdownLink(text, url string) string {
 	if text == "" {
 		text = url
 	}
-	text = StripMarkdown(text) // no brackets possible here: markupRe excludes them
+	text = Escape(text) // no autolinks: a link inside link text is not allowed
 	if !strings.Contains(url, "://") {
 		url = "https://" + url
 	}
@@ -125,9 +125,62 @@ func looksLikeAddress(s string) bool {
 	return strings.Contains(s, ".") && !strings.ContainsAny(s, " \t\n")
 }
 
-// StripMarkdown escapes characters that rich message markdown would eat.
+// special lists the characters that markdown can take for markup. CommonMark
+// lets any ASCII punctuation be escaped, but Telegram keeps the backslash
+// before the others: "\?" shows as "\?" (seen for ? " , : / % ;).
+const special = "\\`*_[]()<>#+-.!|~=$&"
+
+// Escape makes s literal text for rich message markdown by putting a backslash
+// before every character in special: *emphasis*, ~~strike~~, ||spoiler||,
+// `code`, $math$, <html>, &entities;, [links], and line starts like "1.",
+// "-", "#", ">". Use it where a link is not allowed, e.g. inside link text.
+func Escape(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 128 && strings.ContainsRune(special, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// urlRe finds bare addresses in text.
+var urlRe = regexp.MustCompile(`https?://[^\s<>]+`)
+
+// StripMarkdown escapes text like Escape, but keeps bare addresses clickable:
+// escaping would break them, so they become autolinks <https://...>, which
+// markdown does not parse inside.
 func StripMarkdown(s string) string {
-	s = strings.ReplaceAll(s, "*", "\\*")
-	s = strings.ReplaceAll(s, "_", "\\_")
-	return s
+	var b strings.Builder
+	last := 0
+	for _, m := range urlRe.FindAllStringIndex(s, -1) {
+		url := trimURL(s[m[0]:m[1]])
+		if strings.HasSuffix(url, "://") {
+			continue // nothing after the scheme: plain text
+		}
+		b.WriteString(Escape(s[last:m[0]]))
+		b.WriteByte('<')
+		b.WriteString(url)
+		b.WriteByte('>')
+		last = m[0] + len(url)
+	}
+	b.WriteString(Escape(s[last:]))
+	return b.String()
+}
+
+// trimURL drops sentence punctuation stuck to the end of an address,
+// like the dot in "see https://e.com." or the paren in "(https://e.com)".
+// A closing paren stays when it closes one inside the address: wiki/a_(b).
+func trimURL(url string) string {
+	for {
+		trimmed := strings.TrimRight(url, ".,:;!?'\"")
+		if strings.HasSuffix(trimmed, ")") && strings.Count(trimmed, "(") < strings.Count(trimmed, ")") {
+			trimmed = trimmed[:len(trimmed)-1]
+		}
+		if trimmed == url {
+			return url
+		}
+		url = trimmed
+	}
 }
