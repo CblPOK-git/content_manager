@@ -144,6 +144,10 @@ func splitAttachments(atts []content.Attachment, problems []content.Problem) (me
 			return nil, nil, fmt.Errorf("unsupported attachment: %s", a.Type)
 		}
 	}
+
+	for _, p := range problems {
+		lines = append(lines, "[deleted "+p.Type+"] "+p.Artist+" - "+p.Title)
+	}
 	return media, lines, nil
 }
 

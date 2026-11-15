@@ -185,7 +185,6 @@ func (c *Client) sendRich(ctx context.Context, markdown string, files []render.F
 		if file.ID == "" {
 			return 0, fmt.Errorf("rich media %s: empty id", file.Path)
 		}
-		fmt.Printf("file id %s\n", file.ID)
 
 		f, err := os.Open(file.Path)
 		if err != nil {
@@ -195,7 +194,6 @@ func (c *Client) sendRich(ctx context.Context, markdown string, files []render.F
 
 		// Telegram keeps the attach name as the file name, so it needs the extension
 		attach := "attach://" + file.ID + filepath.Ext(file.Path)
-		fmt.Printf("attach %s\n", attach)
 
 		var m models.InputMedia
 		switch file.Type {

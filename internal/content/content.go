@@ -74,6 +74,7 @@ type Problem struct {
 	Type    string `json:"type"`
 	Problem string `json:"problem"`
 	Title   string `json:"title"`
+	Artist  string `json:"artist"`
 }
 
 func Load(root string) (Manifest, error) {
