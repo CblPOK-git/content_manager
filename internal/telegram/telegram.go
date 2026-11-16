@@ -180,6 +180,7 @@ func (c *Client) sendAlbum(ctx context.Context, files []render.File, caption str
 // gif documents are rejected inside rich messages.
 func (c *Client) sendRich(ctx context.Context, markdown string, files []render.File) (int, error) {
 	var media []models.InputRichMessageMedia
+	used := map[string]bool{} // attach names must be unique in a request
 
 	for _, file := range files {
 		if file.ID == "" {
@@ -192,8 +193,15 @@ func (c *Client) sendRich(ctx context.Context, markdown string, files []render.F
 		}
 		defer f.Close()
 
-		// Telegram keeps the attach name as the file name, so it needs the extension
-		attach := "attach://" + file.ID + filepath.Ext(file.Path)
+		// Telegram keeps the attach name as the file name, so it needs the extension.
+		// A document goes under its display name, which the reader sees; the
+		// markdown refers to the id, so the two are independent.
+		name := file.ID + filepath.Ext(file.Path)
+		if file.Type == render.MediaDocument && file.Name != "" && !used[file.Name] {
+			name = file.Name
+		}
+		used[name] = true
+		attach := "attach://" + name
 
 		var m models.InputMedia
 		switch file.Type {
@@ -239,7 +247,7 @@ func (c *Client) Send(ctx context.Context, msgPlan render.Message) (int, error) 
 	case render.KindAnimation:
 		msgID, err = c.sendAnimation(ctx, msgPlan.Files[0].Path, msgPlan.Text)
 	case render.KindDocument:
-		msgID, err = c.sendDocument(ctx, msgPlan.Files[0].Path, msgPlan.Files[0].Title, msgPlan.Text)
+		msgID, err = c.sendDocument(ctx, msgPlan.Files[0].Path, msgPlan.Files[0].Name, msgPlan.Text)
 	case render.KindAlbum:
 		msgID, err = c.sendAlbum(ctx, msgPlan.Files, msgPlan.Text)
 	case render.KindRich:

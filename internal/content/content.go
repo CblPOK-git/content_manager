@@ -7,6 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/cblpok-git/content_manager/internal/article"
 )
 
 const DefaultRoot = "content"
@@ -114,7 +117,9 @@ func ReadTexts(root string, p Post) (postText, repostText string, err error) {
 		}
 	}
 
-	return postText, repostText, nil
+	// files end with a newline and VK texts often with spaces: trimmed, they
+	// would stack up with the blank line before the stats
+	return strings.TrimSpace(postText), strings.TrimSpace(repostText), nil
 }
 
 // MissingFiles returns attachment files listed in the manifest but absent from the post folder
@@ -134,6 +139,36 @@ func MissingFiles(root string, p Post) []string {
 		_, err := os.Stat(filepath.Join(root, p.Dir, a.File))
 		if err != nil {
 			missing = append(missing, a.File+": not found")
+			continue
+		}
+		if a.Type == "article" {
+			missing = append(missing, missingArticleImages(filepath.Join(root, p.Dir), a.File)...)
+		}
+	}
+	return missing
+}
+
+// missingArticleImages checks the images an article html refers to: they lie
+// next to it and are not listed in the manifest.
+func missingArticleImages(dir, file string) []string {
+	f, err := os.Open(filepath.Join(dir, file))
+	if err != nil {
+		return []string{file + ": " + err.Error()}
+	}
+	defer f.Close()
+
+	art, err := article.Parse(f)
+	if err != nil {
+		return []string{file + ": " + err.Error()}
+	}
+
+	var missing []string
+	for _, b := range art.Blocks {
+		if b.Kind != article.Image {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, b.Src)); err != nil {
+			missing = append(missing, b.Src+": not found ("+file+")")
 		}
 	}
 	return missing

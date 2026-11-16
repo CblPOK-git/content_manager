@@ -115,16 +115,17 @@ func TestReadTexts(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 
+	// the fixture files end with "\n": edges are trimmed, they are not part of the text
 	tests := []struct {
 		name       string
 		post       Post
 		wantPost   string
 		wantRepost string
 	}{
-		{"own text only", m.Posts[0], "Первый пост\n", ""},
+		{"own text only", m.Posts[0], "Первый пост", ""},
 		{"event without text", m.Posts[1], "", ""},
-		{"repost with both texts", m.Posts[2], "Свой текст репоста\n", "Текст оригинала\n"},
-		{"text with poll", m.Posts[3], "Кошки или собаки?\n", ""},
+		{"repost with both texts", m.Posts[2], "Свой текст репоста", "Текст оригинала"},
+		{"text with poll", m.Posts[3], "Кошки или собаки?", ""},
 		{"no post dir at all", m.Posts[4], "", ""},
 	}
 
@@ -144,6 +145,10 @@ func TestReadTexts(t *testing.T) {
 	}
 }
 
+func articlePost(file string) Post {
+	return Post{Dir: "posts/000005", Attachments: []Attachment{{Type: "article", File: file}}}
+}
+
 func TestMissingFiles(t *testing.T) {
 	m, err := Load(testRoot)
 	if err != nil {
@@ -160,6 +165,24 @@ func TestMissingFiles(t *testing.T) {
 		{"repost: own and original files present, link has no file", m.Posts[2], nil},
 		{"poll and link have no files", m.Posts[3], nil},
 		{"file listed but absent; mini_app has no file", m.Posts[4], []string{"photo_0.jpg: not found"}},
+
+		// posts/000005 holds articles that are not in the manifest; their images
+		// are listed only in the html
+		{"article with its image", articlePost("article_0.html"), nil},
+		{"article images absent", articlePost("article_1.html"), []string{
+			"article_1_img_0.jpg: not found (article_1.html)",
+			"article_1_img_1.jpg: not found (article_1.html)",
+		}},
+		{"article html absent: images not checked", articlePost("article_9.html"), []string{"article_9.html: not found"}},
+		{"article image outside the post dir", articlePost("article_2.html"), []string{
+			`article_2.html: article image "../000001/photo_0.jpg": want a file name next to the article`,
+		}},
+		{"repost article images checked too", Post{Dir: "posts/000005", Repost: &Repost{
+			Attachments: []Attachment{{Type: "article", File: "article_1.html"}},
+		}}, []string{
+			"article_1_img_0.jpg: not found (article_1.html)",
+			"article_1_img_1.jpg: not found (article_1.html)",
+		}},
 	}
 
 	for _, tt := range tests {

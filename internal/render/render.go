@@ -81,6 +81,49 @@ type File struct {
 	Title  string // audio and docs
 	Artist string
 	ID     string // rich message only: media id referenced from markdown as tg://photo?id=<ID>
+	Name   string // documents only: file name Telegram shows, see displayName
+}
+
+// mediaFile describes an attachment file of the post in dir.
+func mediaFile(root, dir string, a content.Attachment, tgType MediaType, id string) File {
+	f := File{Path: filepath.Join(root, dir, a.File), Type: tgType, Title: a.Title, Artist: a.Artist, ID: id}
+	if tgType == MediaDocument {
+		f.Name = displayName(a)
+	}
+	return f
+}
+
+// maxNameRunes limits a document name; Telegram cuts long names in the UI anyway.
+const maxNameRunes = 100
+
+// displayName is the document file name for Telegram: the name it was uploaded
+// to VK under (title), with the extension of the exported file, which is what
+// the file really is. Without a title it is the export name (doc_0.pdf).
+func displayName(a content.Attachment) string {
+	name := strings.TrimSpace(strings.Map(func(r rune) rune {
+		// characters file systems or the multipart header may choke on
+		if r < 32 || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, a.Title))
+	if name == "" {
+		return a.File
+	}
+
+	ext := filepath.Ext(a.File)
+	// .bin: VK sent no extension, so the title knows better
+	if ext != ".bin" && !strings.EqualFold(filepath.Ext(name), ext) {
+		name += ext
+	}
+
+	// cut the base, keep the extension
+	ext = filepath.Ext(name)
+	base := []rune(strings.TrimSuffix(name, ext))
+	if limit := maxNameRunes - utf8.RuneCountInString(ext); len(base) > limit {
+		name = strings.TrimSpace(string(base[:limit])) + ext
+	}
+	return name
 }
 
 type Message struct {
@@ -145,10 +188,9 @@ func splitAttachments(atts []content.Attachment, problems []content.Problem) (me
 				lines = append(lines, fmt.Sprintf("%s %.0f%% | %s", bar, pa.Rate, pa.Text))
 			}
 		case "link":
-			lines = append(lines, a.URL)
-			// maybe reuse vkmarkup? turn link into [#alias|text|url]
-			// do nothing for now, text already contains link, attachment will be useful in richtext
-			// todo handle properly when handling urls in richText
+			if a.Title != "" {
+				lines = append(lines, a.Title+" "+a.URL)
+			}
 		case "article":
 			articles = append(articles, a)
 		case "mini_app":
@@ -193,7 +235,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		if err != nil {
 			return nil, fmt.Errorf("post %d: %w", p.ID, err)
 		}
-		file = File{Path: filepath.Join(root, p.Dir, a.File), Type: tgType, Title: a.Title, Artist: a.Artist, ID: "m0"}
+		file = mediaFile(root, p.Dir, a, tgType, "m0")
 		switch tgType {
 		case MediaPhoto:
 			kind = KindPhoto
@@ -224,7 +266,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 			if tgType != MediaPhoto && tgType != MediaVideo || a.Animation {
 				kind = KindRich
 			}
-			file = File{Path: filepath.Join(root, p.Dir, a.File), Type: tgType, Title: a.Title, Artist: a.Artist, ID: "m" + strconv.Itoa(i)}
+			file = mediaFile(root, p.Dir, a, tgType, "m"+strconv.Itoa(i))
 			files = append(files, file)
 		}
 	}
@@ -294,7 +336,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 				if err != nil {
 					return nil, fmt.Errorf("post %d: %w", p.ID, err)
 				}
-				repostAttachment := File{Path: filepath.Join(root, p.Dir, a.File), Type: tgType, Title: a.Title, Artist: a.Artist, ID: "m" + strconv.Itoa(100+i)}
+				repostAttachment := mediaFile(root, p.Dir, a, tgType, "m"+strconv.Itoa(100+i))
 				files = append(files, repostAttachment)
 				fmt.Fprintf(&repostMedia, "\n![](tg://%s?id=%s)\n\n", repostAttachment.Type, repostAttachment.ID)
 			}

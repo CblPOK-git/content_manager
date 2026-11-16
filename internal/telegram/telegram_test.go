@@ -19,14 +19,15 @@ import (
 type capturedRequest struct {
 	method      string
 	richMessage string            // raw rich_message form field
-	files       map[string]string // uploaded file name -> content
+	files       map[string]string // form part name -> content
+	filenames   map[string]string // file name Telegram shows -> content
 }
 
 // newFakeClient starts a fake Bot API server that records the request and
 // answers with message_id 42.
 func newFakeClient(t *testing.T) (*Client, *capturedRequest) {
 	t.Helper()
-	got := &capturedRequest{files: map[string]string{}}
+	got := &capturedRequest{files: map[string]string{}, filenames: map[string]string{}}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got.method = r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
@@ -39,6 +40,7 @@ func newFakeClient(t *testing.T) (*Client, *capturedRequest) {
 			data, _ := io.ReadAll(f)
 			f.Close()
 			got.files[name] = string(data)
+			got.filenames[headers[0].Filename] = string(data)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"ok":true,"result":{"message_id":42,"date":1,"chat":{"id":-100,"type":"channel"}}}`)
@@ -153,6 +155,67 @@ func TestSendRichErrors(t *testing.T) {
 			}
 			if got.method != "" {
 				t.Errorf("request was sent (%s), want none", got.method)
+			}
+		})
+	}
+}
+
+// TestSendRichDocumentNames: a document is uploaded under its display name,
+// which Telegram shows; the markdown id stays separate. Names must be unique
+// in a request, so a repeated one falls back to <id><ext>.
+func TestSendRichDocumentNames(t *testing.T) {
+	dir := t.TempDir()
+	a := writeFile(t, dir, "doc_0.pdf", "A")
+	b := writeFile(t, dir, "doc_1.pdf", "B")
+	c3 := writeFile(t, dir, "doc_2.pdf", "C")
+
+	c, got := newFakeClient(t)
+	files := []render.File{
+		{Path: a, Type: "document", ID: "m0", Name: "Заявление.pdf"},
+		{Path: b, Type: "document", ID: "m1", Name: "Заявление.pdf"},
+		{Path: c3, Type: "document", ID: "m2"},
+	}
+	if _, err := c.sendRich(context.Background(), "x", files); err != nil {
+		t.Fatalf("sendRich: %v", err)
+	}
+	wantFiles := map[string]string{"Заявление.pdf": "A", "m1.pdf": "B", "m2.pdf": "C"}
+	if len(got.files) != len(wantFiles) {
+		t.Errorf("got uploads %v, want %v", got.files, wantFiles)
+	}
+	for name, data := range wantFiles {
+		if got.filenames[name] != data {
+			t.Errorf("upload %q = %q, want %q", name, got.filenames[name], data)
+		}
+	}
+	if !strings.Contains(got.richMessage, `"id":"m0"`) || !strings.Contains(got.richMessage, `attach://Заявление.pdf`) {
+		t.Errorf("rich_message = %s, want id m0 attached as Заявление.pdf", got.richMessage)
+	}
+}
+
+func TestSendDocumentName(t *testing.T) {
+	dir := t.TempDir()
+	pdf := writeFile(t, dir, "doc_0.pdf", "PDF")
+
+	tests := []struct {
+		name     string
+		file     render.File
+		wantName string
+	}{
+		{"display name", render.File{Path: pdf, Type: "document", Name: "Заявление.pdf", Title: "ignored"}, "Заявление.pdf"},
+		{"no name: export file name", render.File{Path: pdf, Type: "document"}, "doc_0.pdf"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, got := newFakeClient(t)
+			_, err := c.Send(context.Background(), render.Message{Kind: render.KindDocument, Files: []render.File{tt.file}})
+			if err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if got.method != "sendDocument" {
+				t.Errorf("method = %q, want sendDocument", got.method)
+			}
+			if got.filenames[tt.wantName] != "PDF" {
+				t.Errorf("uploads = %v, want %q", got.filenames, tt.wantName)
 			}
 		})
 	}
