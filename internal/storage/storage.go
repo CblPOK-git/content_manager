@@ -2,9 +2,12 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/cblpok-git/content_manager/internal/storage/db"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -32,15 +35,68 @@ func (s *Storage) Close() {
 	s.pool.Close()
 }
 
-func (s *Storage) SaveSentMessage(ctx context.Context, chatID int64, messageID int, body string) error {
-	err := s.q.InsertSentMessage(ctx, db.InsertSentMessageParams{
-		ChatID:    chatID,
-		MessageID: int64(messageID),
-		Body:      body,
+// ErrAlreadyTaken means the post already has a row in this chat.
+var ErrAlreadyTaken = errors.New("post already taken")
+
+func (s *Storage) StartPost(ctx context.Context, postID, chatID int64) error {
+	err := s.q.StartPost(ctx, db.StartPostParams{
+		SourcePostID: postID,
+		ChatID:       chatID,
 	})
 	if err != nil {
-		return fmt.Errorf("insert sent message: %w", err)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return fmt.Errorf("start post %d in chat %d: %w", postID, chatID, ErrAlreadyTaken)
+		}
+		return fmt.Errorf("start post: %w", err)
+	}
+	return nil
+}
+
+func (s *Storage) MarkSent(ctx context.Context, postID, chatID int64, messageID int) error {
+	n, err := s.q.MessageSent(ctx, db.MessageSentParams{
+		MessageID:    pgtype.Int8{Int64: int64(messageID), Valid: true},
+		SourcePostID: postID,
+		ChatID:       chatID,
+	})
+
+	if err != nil {
+		return fmt.Errorf("mark sent post: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("mark sent post %d in chat %d: no post in sending state", postID, chatID)
+	}
+	return nil
+}
+
+func (s *Storage) MarkFailed(ctx context.Context, postID, chatID int64, reason error) error {
+	n, err := s.q.MessageFailed(ctx, db.MessageFailedParams{
+		Error:        pgtype.Text{String: reason.Error(), Valid: true},
+		SourcePostID: postID,
+		ChatID:       chatID,
+	})
+
+	if err != nil {
+		return fmt.Errorf("mark failed post: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("mark failed post %d in chat %d: no post in sending state", postID, chatID)
+	}
+	return nil
+}
+
+func (s *Storage) TakenPostIDs(ctx context.Context, chatID int64) (map[int64]bool, error) {
+	touched, err := s.q.TouchedPostIDs(ctx, chatID)
+
+	if err != nil {
+		return nil, fmt.Errorf("touched post IDs: %w", err)
 	}
 
-	return nil
+	res := make(map[int64]bool, len(touched))
+
+	for _, t := range touched {
+		res[t] = true
+	}
+
+	return res, nil
 }

@@ -8,10 +8,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type SentMessage struct {
-	ID        int64
-	ChatID    int64
-	MessageID int64
-	Body      string
-	SentAt    pgtype.Timestamptz
+type TgPost struct {
+	SourcePostID int64
+	ChatID       int64
+	Status       string
+	MessageID    pgtype.Int8
+	Error        pgtype.Text
+	CreatedAt    pgtype.Timestamptz
+	SentAt       pgtype.Timestamptz
 }
