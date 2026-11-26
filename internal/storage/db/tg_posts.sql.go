@@ -11,6 +11,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const interruptedWhileSending = `-- name: InterruptedWhileSending :execrows
+UPDATE tg_posts
+SET status = 'failed', error = 'interrupted while sending; check the channel by hand'
+WHERE chat_id = $1 AND status = 'sending'
+`
+
+func (q *Queries) InterruptedWhileSending(ctx context.Context, chatID int64) (int64, error) {
+	result, err := q.db.Exec(ctx, interruptedWhileSending, chatID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const messageFailed = `-- name: MessageFailed :execrows
 UPDATE tg_posts
 SET status = 'failed', error = $1

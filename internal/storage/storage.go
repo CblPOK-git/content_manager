@@ -100,3 +100,12 @@ func (s *Storage) TakenPostIDs(ctx context.Context, chatID int64) (map[int64]boo
 
 	return res, nil
 }
+
+func (s *Storage) FailInterrupted(ctx context.Context, chatID int64) (int64, error) {
+	n, err := s.q.InterruptedWhileSending(ctx, chatID)
+	if err != nil {
+		return 0, fmt.Errorf("mark interrupted sending: %w", err)
+	}
+
+	return n, nil
+}

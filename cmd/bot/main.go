@@ -14,7 +14,7 @@ import (
 	"github.com/cblpok-git/content_manager/internal/config"
 	"github.com/cblpok-git/content_manager/internal/content"
 	"github.com/cblpok-git/content_manager/internal/dotenv"
-	"github.com/cblpok-git/content_manager/internal/render"
+	"github.com/cblpok-git/content_manager/internal/publisher"
 	"github.com/cblpok-git/content_manager/internal/storage"
 	"github.com/cblpok-git/content_manager/internal/telegram"
 )
@@ -60,37 +60,27 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("load content: %w", err)
 	}
 
-	Nr := 0
-	p := manifest.Posts[Nr]
-	missing := content.MissingFiles(conf.ContentRoot, p)
-	if missing != nil {
-		return fmt.Errorf("post %d: missing files: %v", p.ID, missing)
-	}
-
-	text, _, err := content.ReadTexts(conf.ContentRoot, p)
-	if err != nil {
-		return fmt.Errorf("read post text: %w", err)
-	}
-
 	loc, err := time.LoadLocation("Europe/Moscow")
 	if err != nil {
 		return fmt.Errorf("time load location: %w", err)
 	}
 
-	plan, err := render.Plan(conf.ContentRoot, p, text, "", loc)
+	publ := publisher.New(s, cli, conf.TelegramChatID, conf.ContentRoot, loc)
+	n, err := s.FailInterrupted(sendCtx, conf.TelegramChatID)
 	if err != nil {
-		return fmt.Errorf("render plan failed for post %d: %w", Nr, err)
+		return fmt.Errorf("mark interrupted as failed: %w", err)
 	}
-
-	if len(plan) == 1 {
-		msgID, err := cli.Send(sendCtx, plan[0])
-		err = s.SaveSentMessage(ctx, conf.TelegramChatID, msgID, plan[0].Text)
-		if err != nil {
-			return fmt.Errorf("save sent message: %w", err)
-		}
-		logger.Info("message sent", "msg_id", msgID)
-	} else {
-		return fmt.Errorf("reposts are not supported yet")
+	if n != 0 {
+		logger.Warn("posts interrupted while sending, check the channel", "count", n)
+	}
+	postID, ok, err := publ.PublishNext(sendCtx, manifest.Posts)
+	switch {
+	case err != nil:
+		logger.Error("publish failed", "post_id", postID, "err", err)
+	case !ok:
+		logger.Info("nothing to publish")
+	default:
+		logger.Info("post published", "post_id", postID)
 	}
 
 	return nil

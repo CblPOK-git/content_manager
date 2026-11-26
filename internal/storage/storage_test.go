@@ -174,3 +174,55 @@ func TestTakenPostIDs(t *testing.T) {
 		t.Errorf("other chat: got %v, want none", other)
 	}
 }
+
+func TestFailInterrupted(t *testing.T) {
+	s, chat := newTestStorage(t)
+	ctx := context.Background()
+
+	// 1 is stuck in sending, 2 is sent, 3 is failed with its own reason
+	for _, id := range []int64{1, 2, 3} {
+		if err := s.StartPost(ctx, id, chat); err != nil {
+			t.Fatalf("StartPost %d: %v", id, err)
+		}
+	}
+	if err := s.MarkSent(ctx, 2, chat, 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkFailed(ctx, 3, chat, errors.New("own reason")); err != nil {
+		t.Fatal(err)
+	}
+	// a stuck post in another chat is not ours to touch
+	if err := s.StartPost(ctx, 1, chat+1); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		s.pool.Exec(ctx, "DELETE FROM tg_posts WHERE chat_id = $1", chat+1)
+	})
+
+	n, err := s.FailInterrupted(ctx, chat)
+	if err != nil {
+		t.Fatalf("FailInterrupted: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("n = %d, want 1", n)
+	}
+
+	if r := readRow(t, s, 1, chat); r.status != "failed" || r.errText == nil || r.messageID != nil || r.sent {
+		t.Errorf("stuck post = %+v, want failed with a reason", r)
+	}
+	if r := readRow(t, s, 2, chat); r.status != "sent" || r.messageID == nil || *r.messageID != 42 {
+		t.Errorf("sent post = %+v, want untouched", r)
+	}
+	if r := readRow(t, s, 3, chat); r.status != "failed" || r.errText == nil || *r.errText != "own reason" {
+		t.Errorf("failed post = %+v, want its own reason kept", r)
+	}
+	if r := readRow(t, s, 1, chat+1); r.status != "sending" {
+		t.Errorf("other chat = %+v, want still sending", r)
+	}
+
+	// nothing stuck any more: a second run changes nothing
+	n, err = s.FailInterrupted(ctx, chat)
+	if err != nil || n != 0 {
+		t.Errorf("second run = %d, %v; want 0, nil", n, err)
+	}
+}
