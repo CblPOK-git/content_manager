@@ -211,7 +211,7 @@ func splitAttachments(atts []content.Attachment, problems []content.Problem) (me
 	return media, lines, articles, nil
 }
 
-func Plan(root string, p content.Post, postText, repostText string, loc *time.Location) ([]Message, error) {
+func Plan(root string, p content.Post, postText, repostText string, loc *time.Location) (Message, error) {
 	rawText := postText // rich messages convert VK markup on their own, into markdown links
 	postText = vkmarkup.ToPlain(postText)
 	repostText = vkmarkup.ToPlain(repostText)
@@ -222,7 +222,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 
 	media, lines, articles, err := splitAttachments(p.Attachments, p.Problems)
 	if err != nil {
-		return nil, fmt.Errorf("post %d: split post attachments: %w", p.ID, err)
+		return Message{}, fmt.Errorf("post %d: split post attachments: %w", p.ID, err)
 	}
 
 	caption := Caption(p, withLines(postText, lines), loc)
@@ -233,7 +233,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		a := media[0]
 		tgType, err := telegramify(a)
 		if err != nil {
-			return nil, fmt.Errorf("post %d: %w", p.ID, err)
+			return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
 		}
 		file = mediaFile(root, p.Dir, a, tgType, "m0")
 		switch tgType {
@@ -260,7 +260,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		for i, a := range media {
 			tgType, err := telegramify(a)
 			if err != nil {
-				return nil, fmt.Errorf("post %d: %w", p.ID, err)
+				return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
 			}
 			// photos and videos fit an album, anything else needs rich
 			if tgType != MediaPhoto && tgType != MediaVideo || a.Animation {
@@ -295,7 +295,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		for _, a := range articles {
 			md, articleFiles, err := renderArticle(filepath.Join(root, p.Dir), a)
 			if err != nil {
-				return nil, fmt.Errorf("post %d: %w", p.ID, err)
+				return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
 			}
 			files = append(files, articleFiles...)
 			body = joinBlocks(body, md)
@@ -313,7 +313,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 
 			repostAttachments, repostLines, repostArticles, err := splitAttachments(p.Repost.Attachments, p.Repost.Problems)
 			if err != nil {
-				return nil, fmt.Errorf("post %d: split repost attachments: %w", p.ID, err)
+				return Message{}, fmt.Errorf("post %d: split repost attachments: %w", p.ID, err)
 			}
 
 			for _, l := range repostLines {
@@ -323,7 +323,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 			for i := len(repostArticles) - 1; i >= 0; i-- {
 				md, articleFiles, err := renderArticle(filepath.Join(root, p.Dir), repostArticles[i])
 				if err != nil {
-					return nil, fmt.Errorf("post %d: repost: %w", p.ID, err)
+					return Message{}, fmt.Errorf("post %d: repost: %w", p.ID, err)
 				}
 				files = append(files, articleFiles...)
 				text = joinBlocks(md, text)
@@ -334,7 +334,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 			for i, a := range repostAttachments {
 				tgType, err := telegramify(a)
 				if err != nil {
-					return nil, fmt.Errorf("post %d: %w", p.ID, err)
+					return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
 				}
 				repostAttachment := mediaFile(root, p.Dir, a, tgType, "m"+strconv.Itoa(100+i))
 				files = append(files, repostAttachment)
@@ -357,11 +357,7 @@ func Plan(root string, p content.Post, postText, repostText string, loc *time.Lo
 		caption = b.String()
 	}
 
-	msg := Message{kind, caption, files}
-	msgs := []Message{}
-	msgs = append(msgs, msg)
-
-	return msgs, nil
+	return Message{kind, caption, files}, nil
 }
 
 // mediaIDRe is what Telegram accepts as a rich media id.

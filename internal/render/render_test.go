@@ -330,22 +330,18 @@ func TestPlan(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msgs, err := Plan(testRoot, tt.post, tt.text, tt.repostText, time.UTC)
+			msg, err := Plan(testRoot, tt.post, tt.text, tt.repostText, time.UTC)
 
 			if tt.wantErr {
 				if err == nil {
-					t.Fatalf("expected error, got %d message(s) of kind %v", len(msgs), msgs[0].Kind)
+					t.Fatalf("expected error, got message of kind %v", msg.Kind)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if len(msgs) != 1 {
-				t.Fatalf("got %d messages, want 1", len(msgs))
-			}
 
-			msg := msgs[0]
 			if msg.Kind != tt.wantKind {
 				t.Errorf("kind = %v, want %v", msg.Kind, tt.wantKind)
 			}
@@ -554,12 +550,12 @@ func TestPlanDocumentNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msgs, err := Plan(testRoot, tt.post, "", "", time.UTC)
+			msg, err := Plan(testRoot, tt.post, "", "", time.UTC)
 			if err != nil {
 				t.Fatalf("Plan: %v", err)
 			}
 			var names []string
-			for _, f := range msgs[0].Files {
+			for _, f := range msg.Files {
 				names = append(names, f.Name)
 			}
 			if !reflect.DeepEqual(names, tt.wantNames) {

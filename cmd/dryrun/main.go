@@ -57,7 +57,7 @@ func run() error {
 			fail(err.Error(), p.ID)
 			continue
 		}
-		msgs, err := render.Plan(*root, p, text, repost, loc)
+		msg, err := render.Plan(*root, p, text, repost, loc)
 		if err != nil {
 			_, reason, found := strings.Cut(err.Error(), ": ")
 			if found {
@@ -66,7 +66,7 @@ func run() error {
 				fail(err.Error(), p.ID)
 			}
 		} else {
-			kinds[msgs[0].Kind]++
+			kinds[msg.Kind]++
 		}
 	}
 	fmt.Printf("kinds: %+v\n", kinds)
