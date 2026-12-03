@@ -10,16 +10,21 @@ import (
 )
 
 type Config struct {
-	TelegramToken  string
-	TelegramChatID int64
-	DatabaseURL    string
-	ContentRoot    string
+	TelegramPublisherToken string
+	TelegramChannelID      int64
+	DatabaseURL            string
+	ContentRoot            string
+
+	// The comments bot and its discussion group. Optional here: only the
+	// commands that post comments need them, and they check it themselves.
+	TelegramCommenterToken string
+	TelegramCommentsChatID int64
 }
 
 func Load() (Config, error) {
-	token := os.Getenv("TELEGRAM_BOT_TOKEN")
+	token := os.Getenv("TELEGRAM_PUBLISHER_TOKEN")
 	if token == "" {
-		return Config{}, errors.New("TELEGRAM_BOT_TOKEN is not set")
+		return Config{}, errors.New("TELEGRAM_PUBLISHER_TOKEN is not set")
 	}
 
 	contentRoot := os.Getenv("CONTENT_ROOT")
@@ -32,16 +37,26 @@ func Load() (Config, error) {
 		return Config{}, errors.New("DATABASE_URL is not set")
 	}
 
-	chatID, err := strconv.ParseInt(os.Getenv("TELEGRAM_CHAT_ID"), 10, 64)
+	channelID, err := strconv.ParseInt(os.Getenv("TELEGRAM_CHANNEL_ID"), 10, 64)
 	if err != nil {
-		return Config{}, fmt.Errorf("parse TELEGRAM_CHAT_ID: %w", err)
+		return Config{}, fmt.Errorf("parse TELEGRAM_CHANNEL_ID: %w", err)
+	}
+
+	var commentsChatID int64
+	if s := os.Getenv("TELEGRAM_COMMENTS_CHAT_ID"); s != "" {
+		commentsChatID, err = strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse TELEGRAM_COMMENTS_CHAT_ID: %w", err)
+		}
 	}
 
 	conf := Config{
-		TelegramToken:  token,
-		TelegramChatID: chatID,
-		DatabaseURL:    databaseURL,
-		ContentRoot:    contentRoot,
+		TelegramPublisherToken: token,
+		TelegramChannelID:      channelID,
+		DatabaseURL:            databaseURL,
+		ContentRoot:            contentRoot,
+		TelegramCommenterToken: os.Getenv("TELEGRAM_COMMENTER_TOKEN"),
+		TelegramCommentsChatID: commentsChatID,
 	}
 
 	return conf, nil

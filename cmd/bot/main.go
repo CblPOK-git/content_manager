@@ -41,7 +41,7 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cli, err := telegram.New(ctx, conf.TelegramToken, conf.TelegramChatID)
+	cli, err := telegram.New(ctx, conf.TelegramPublisherToken, conf.TelegramChannelID)
 	if err != nil {
 		return fmt.Errorf("create tg client: %w", err)
 	}
@@ -67,8 +67,8 @@ func run(logger *slog.Logger) error {
 
 	sender := telegram.NewRetrying(cli, 3, logger)
 
-	publ := publisher.New(s, sender, conf.TelegramChatID, conf.ContentRoot, loc)
-	n, err := s.FailInterrupted(sendCtx, conf.TelegramChatID)
+	publ := publisher.New(s, sender, conf.TelegramChannelID, conf.ContentRoot, loc)
+	n, err := s.FailInterrupted(sendCtx, conf.TelegramChannelID)
 	if err != nil {
 		return fmt.Errorf("mark interrupted as failed: %w", err)
 	}
