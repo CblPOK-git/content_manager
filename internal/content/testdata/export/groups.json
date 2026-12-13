@@ -1,0 +1,6 @@
+{
+  "groups": {
+    "-100": {"name": "Тестовая группа", "screen_name": "test_group", "type": "group", "deactivated": null},
+    "-200": {"name": "Закрытая", "screen_name": "club200", "type": "page", "deactivated": "banned"}
+  }
+}

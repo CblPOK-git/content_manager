@@ -1,0 +1,12 @@
+{
+  "comments": {
+    "1": [
+      {"id": 11, "date": 1500000100, "from": 1, "text": "Первый коммент", "likes": 5, "reply_to": null, "reply_to_user": null, "thread": null, "by_post_author": false, "deleted": false, "dir": "comments/000011", "attachments": [], "problems": []},
+      {"id": 12, "date": 1500000200, "from": 2, "text": "Ответ первому", "likes": 0, "reply_to": 11, "reply_to_user": 1, "thread": 11, "by_post_author": true, "deleted": false, "dir": "comments/000012", "attachments": [], "problems": []},
+      {"id": 13, "date": 1500000300, "from": -100, "text": "", "likes": 1, "reply_to": null, "reply_to_user": null, "thread": null, "by_post_author": false, "deleted": false, "dir": "comments/000013", "attachments": [{"type": "photo", "file": "photo_1.jpg"}], "problems": [{"type": "video", "problem": "unavailable"}]}
+    ],
+    "3": [
+      {"id": 14, "date": 1500000400, "from": null, "text": "", "likes": 0, "reply_to": null, "reply_to_user": null, "thread": null, "by_post_author": false, "deleted": true, "dir": "comments/000014", "attachments": [], "problems": []}
+    ]
+  }
+}

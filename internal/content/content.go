@@ -14,10 +14,6 @@ import (
 
 const DefaultRoot = "content"
 
-type Manifest struct {
-	Posts []Post `json:"posts"`
-}
-
 type Post struct {
 	ID          int64        `json:"id"`
 	Date        int64        `json:"date"`
@@ -80,17 +76,19 @@ type Problem struct {
 	Artist  string `json:"artist"`
 }
 
-func Load(root string) (Manifest, error) {
+// LoadPosts reads manifest.json and returns the posts in its order.
+func LoadPosts(root string) ([]Post, error) {
 	data, err := os.ReadFile(filepath.Join(root, "manifest.json"))
 	if err != nil {
-		return Manifest{}, fmt.Errorf("read manifest: %w", err)
+		return nil, fmt.Errorf("read manifest: %w", err)
 	}
-	var m Manifest
-	err = json.Unmarshal(data, &m)
-	if err != nil {
-		return Manifest{}, fmt.Errorf("unmarshal content manifest: %w", err)
+	var file struct {
+		Posts []Post `json:"posts"`
 	}
-	return m, nil
+	if err := json.Unmarshal(data, &file); err != nil {
+		return nil, fmt.Errorf("unmarshal manifest: %w", err)
+	}
+	return file.Posts, nil
 }
 
 func readOptional(fname string) (string, error) {

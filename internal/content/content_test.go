@@ -15,16 +15,16 @@ import (
 //	    mini_app без файла; проблемное видео
 const testRoot = "testdata/export"
 
-func TestLoad(t *testing.T) {
-	m, err := Load(testRoot)
+func TestLoadPosts(t *testing.T) {
+	posts, err := LoadPosts(testRoot)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(m.Posts) != 5 {
-		t.Fatalf("got %d posts, want 5", len(m.Posts))
+	if len(posts) != 5 {
+		t.Fatalf("got %d posts, want 5", len(posts))
 	}
 
-	p1 := m.Posts[0]
+	p1 := posts[0]
 	if p1.ID != 1 || p1.Likes != 12 || p1.Dir != "posts/000001" {
 		t.Errorf("post 1 basic fields: %+v", p1)
 	}
@@ -38,12 +38,12 @@ func TestLoad(t *testing.T) {
 		t.Errorf("post 1 event = %q, want nil", *p1.Event)
 	}
 
-	p2 := m.Posts[1]
+	p2 := posts[1]
 	if p2.Event == nil || *p2.Event != "обновило фотографию на странице" {
 		t.Errorf("post 2 event = %v, want avatar change", p2.Event)
 	}
 
-	p3 := m.Posts[2]
+	p3 := posts[2]
 	if p3.Views == nil || *p3.Views != 500 {
 		t.Errorf("post 3 views = %v, want 500", p3.Views)
 	}
@@ -68,7 +68,7 @@ func TestLoad(t *testing.T) {
 		t.Errorf("post 3 repost problems = %+v, want one failed audio", p3.Repost.Problems)
 	}
 
-	p4 := m.Posts[3]
+	p4 := posts[3]
 	if got := attachmentTypes(p4.Attachments); !slices.Equal(got, []string{"audio", "poll", "link"}) {
 		t.Fatalf("post 4 attachment types = %q", got)
 	}
@@ -83,7 +83,7 @@ func TestLoad(t *testing.T) {
 		t.Errorf("post 4 poll answer 1 = %+v", a)
 	}
 
-	p5 := m.Posts[4]
+	p5 := posts[4]
 	if !p5.IsAd {
 		t.Error("post 5 is_ad = false, want true")
 	}
@@ -103,14 +103,14 @@ func attachmentTypes(as []Attachment) []string {
 	return types
 }
 
-func TestLoadMissingManifest(t *testing.T) {
-	if _, err := Load(t.TempDir()); err == nil {
+func TestLoadPostsMissingManifest(t *testing.T) {
+	if _, err := LoadPosts(t.TempDir()); err == nil {
 		t.Fatal("expected error, got nil")
 	}
 }
 
 func TestReadTexts(t *testing.T) {
-	m, err := Load(testRoot)
+	posts, err := LoadPosts(testRoot)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -122,11 +122,11 @@ func TestReadTexts(t *testing.T) {
 		wantPost   string
 		wantRepost string
 	}{
-		{"own text only", m.Posts[0], "Первый пост", ""},
-		{"event without text", m.Posts[1], "", ""},
-		{"repost with both texts", m.Posts[2], "Свой текст репоста", "Текст оригинала"},
-		{"text with poll", m.Posts[3], "Кошки или собаки?", ""},
-		{"no post dir at all", m.Posts[4], "", ""},
+		{"own text only", posts[0], "Первый пост", ""},
+		{"event without text", posts[1], "", ""},
+		{"repost with both texts", posts[2], "Свой текст репоста", "Текст оригинала"},
+		{"text with poll", posts[3], "Кошки или собаки?", ""},
+		{"no post dir at all", posts[4], "", ""},
 	}
 
 	for _, tt := range tests {
@@ -150,7 +150,7 @@ func articlePost(file string) Post {
 }
 
 func TestMissingFiles(t *testing.T) {
-	m, err := Load(testRoot)
+	posts, err := LoadPosts(testRoot)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -160,11 +160,11 @@ func TestMissingFiles(t *testing.T) {
 		post Post
 		want []string
 	}{
-		{"all files present", m.Posts[0], nil},
-		{"event photo present", m.Posts[1], nil},
-		{"repost: own and original files present, link has no file", m.Posts[2], nil},
-		{"poll and link have no files", m.Posts[3], nil},
-		{"file listed but absent; mini_app has no file", m.Posts[4], []string{"photo_0.jpg: not found"}},
+		{"all files present", posts[0], nil},
+		{"event photo present", posts[1], nil},
+		{"repost: own and original files present, link has no file", posts[2], nil},
+		{"poll and link have no files", posts[3], nil},
+		{"file listed but absent; mini_app has no file", posts[4], []string{"photo_0.jpg: not found"}},
 
 		// posts/000005 holds articles that are not in the manifest; their images
 		// are listed only in the html
