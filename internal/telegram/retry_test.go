@@ -184,17 +184,17 @@ func TestRetryingCancelledPause(t *testing.T) {
 
 // The real pause waits, and returns early when the context is done.
 func TestSleepCtx(t *testing.T) {
-	if err := sleepCtx(context.Background(), time.Millisecond); err != nil {
-		t.Errorf("sleepCtx: %v", err)
+	if err := SleepCtx(context.Background(), time.Millisecond); err != nil {
+		t.Errorf("SleepCtx: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	start := time.Now()
-	if err := sleepCtx(ctx, time.Hour); !errors.Is(err, context.Canceled) {
-		t.Errorf("sleepCtx on a cancelled ctx = %v, want context.Canceled", err)
+	if err := SleepCtx(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Errorf("SleepCtx on a cancelled ctx = %v, want context.Canceled", err)
 	}
 	if time.Since(start) > time.Second {
-		t.Error("sleepCtx waited despite the cancelled ctx")
+		t.Error("SleepCtx waited despite the cancelled ctx")
 	}
 }
 

@@ -260,3 +260,19 @@ func (c *Client) Send(ctx context.Context, msgPlan render.Message) (int, error) 
 	}
 	return msgID, nil
 }
+
+// Reply sends an HTML text as a reply to the message replyTo of the chat.
+func (c *Client) Reply(ctx context.Context, replyTo int, text string) (int, error) {
+	msg, err := c.bot.SendMessage(
+		ctx,
+		&bot.SendMessageParams{
+			ChatID:          c.chatID,
+			Text:            text,
+			ParseMode:       models.ParseModeHTML,
+			ReplyParameters: &models.ReplyParameters{MessageID: replyTo},
+		})
+	if err != nil {
+		return 0, fmt.Errorf("reply to message: %w", err)
+	}
+	return msg.ID, nil
+}

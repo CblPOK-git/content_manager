@@ -36,7 +36,7 @@ type Retrying struct {
 }
 
 // sleepCtx waits for d, or less when ctx is done first.
-func sleepCtx(ctx context.Context, d time.Duration) error {
+func SleepCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop() // frees the timer when we leave early
 	select {
@@ -52,7 +52,7 @@ func NewRetrying(next sender, attempts int, log *slog.Logger) *Retrying {
 		next:     next,
 		attempts: attempts,
 		log:      log,
-		sleep:    sleepCtx,
+		sleep:    SleepCtx,
 	}
 }
 
