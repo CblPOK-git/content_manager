@@ -98,11 +98,11 @@ func newTestPublisher(t *testing.T, store Store, sender Sender) *Publisher {
 
 func testPosts(t *testing.T) []content.Post {
 	t.Helper()
-	m, err := content.Load(testRoot)
+	posts, err := content.LoadPosts(testRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m.Posts
+	return posts
 }
 
 func TestPublishNextSends(t *testing.T) {

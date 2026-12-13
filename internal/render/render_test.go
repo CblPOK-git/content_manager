@@ -52,7 +52,7 @@ func TestCaption(t *testing.T) {
 }
 
 func TestPlan(t *testing.T) {
-	m, err := content.Load(testRoot)
+	posts, err := content.LoadPosts(testRoot)
 	if err != nil {
 		t.Fatalf("load fixtures: %v", err)
 	}
@@ -90,21 +90,21 @@ func TestPlan(t *testing.T) {
 	}{
 		{
 			name:      "fixture 1: photo with text",
-			post:      m.Posts[0],
+			post:      posts[0],
 			text:      "Первый пост",
 			wantKind:  KindPhoto,
 			wantFiles: []string{"photo_0.jpg"},
 		},
 		{
 			name:      "fixture 2: photo without text",
-			post:      m.Posts[1],
+			post:      posts[1],
 			wantKind:  KindPhoto,
 			wantFiles: []string{"photo_0.jpg"},
 		},
 		{
 			// repost layout is still changing, so only its parts are checked
 			name:       "fixture 3: repost of a group",
-			post:       m.Posts[2],
+			post:       posts[2],
 			text:       "Свой текст репоста",
 			repostText: "Текст оригинала",
 			wantKind:   KindRich,
@@ -125,11 +125,11 @@ func TestPlan(t *testing.T) {
 			// poll and link have no file: they must become text, not rich media
 			// poll becomes text lines; the link has no title, so no card
 			name:      "fixture 4: audio + poll + link",
-			post:      m.Posts[3],
+			post:      posts[3],
 			text:      "Кошки или собаки?",
 			wantKind:  KindAudio,
 			wantFiles: []string{"audio_0.mp3"},
-			wantText: Caption(m.Posts[3], "Кошки или собаки?\n\n"+
+			wantText: Caption(posts[3], "Кошки или собаки?\n\n"+
 				"📊 Кошки или собаки? (100 проголосовало)\n"+
 				"▮▮▮▮▮ 29% | Кошки\n"+
 				"▮▮▮▮▮▮▮▮▮▮▮▮▮▮ 71% | Собаки", time.UTC),

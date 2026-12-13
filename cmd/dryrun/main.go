@@ -24,7 +24,7 @@ func run() error {
 	root := flag.String("content", content.DefaultRoot, "path to the export directory")
 	flag.Parse()
 
-	m, err := content.Load(*root)
+	posts, err := content.LoadPosts(*root)
 	if err != nil {
 		return fmt.Errorf("content load: %w", err)
 	}
@@ -46,7 +46,7 @@ func run() error {
 		}
 	}
 
-	for _, p := range m.Posts {
+	for _, p := range posts {
 		if p.IsAd {
 			ads++
 			examples["ads"] = p.ID

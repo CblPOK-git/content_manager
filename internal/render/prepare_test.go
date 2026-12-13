@@ -10,11 +10,11 @@ import (
 
 func fixturePost(t *testing.T, id int64) content.Post {
 	t.Helper()
-	m, err := content.Load(testRoot)
+	posts, err := content.LoadPosts(testRoot)
 	if err != nil {
 		t.Fatalf("load fixtures: %v", err)
 	}
-	for _, p := range m.Posts {
+	for _, p := range posts {
 		if p.ID == id {
 			return p
 		}

@@ -38,8 +38,7 @@ func richCaption(p content.Post, text string, loc *time.Location) string {
 // stats is the bottom line: date, likes, reposts, comments, views.
 func stats(p content.Post, loc *time.Location) string {
 	var parts []string
-	t := time.Unix(p.Date, 0).In(loc)
-	parts = append(parts, t.Format("2006-01-02 15:04"))
+	parts = append(parts, formatDate(p.Date, loc))
 	parts = append(parts, "❤️ "+fmt.Sprintf("%d", p.Likes))
 	parts = append(parts, "📢 "+fmt.Sprintf("%d", p.Reposts))
 	parts = append(parts, "💬 "+fmt.Sprintf("%d", p.Comments))
@@ -49,6 +48,11 @@ func stats(p content.Post, loc *time.Location) string {
 
 	return strings.Join(parts, " · ")
 
+}
+
+// formatDate is how posts and comments show their date.
+func formatDate(unix int64, loc *time.Location) string {
+	return time.Unix(unix, 0).In(loc).Format("2006-01-02 15:04")
 }
 
 type Kind int

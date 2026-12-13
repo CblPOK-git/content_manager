@@ -55,7 +55,7 @@ func run(logger *slog.Logger) error {
 	sendCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	manifest, err := content.Load(conf.ContentRoot)
+	posts, err := content.LoadPosts(conf.ContentRoot)
 	if err != nil {
 		return fmt.Errorf("load content: %w", err)
 	}
@@ -75,7 +75,7 @@ func run(logger *slog.Logger) error {
 	if n != 0 {
 		logger.Warn("posts interrupted while sending, check the channel", "count", n)
 	}
-	postID, ok, err := publ.PublishNext(sendCtx, manifest.Posts)
+	postID, ok, err := publ.PublishNext(sendCtx, posts)
 	switch {
 	case err != nil:
 		logger.Error("publish failed", "post_id", postID, "err", err)
