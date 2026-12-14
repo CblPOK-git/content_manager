@@ -17,6 +17,8 @@ func TestCommentText(t *testing.T) {
 	const date = 1500000000              // 2017-07-14 02:40 UTC, 05:40 in Moscow
 	const stamp = "\n\n2017-07-14 05:40" // a blank line between the parts
 
+	const sp = "\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0" // ordinary spaces would collapse in rich HTML
+
 	groups := map[int64]content.Group{
 		-123456789: {Name: "Фыва.Прол"},
 		1234:       {Name: "asdf"},
@@ -36,6 +38,27 @@ func TestCommentText(t *testing.T) {
 			"person with a name in groups",
 			content.Comment{From: ptr(1234), Text: "привет", Date: date},
 			"<b>#asdf</b>\n\nпривет" + stamp,
+		},
+		{
+			"reply in a thread: every line is shifted",
+			content.Comment{From: ptr(17), Text: "раз\n\nдва", Date: date, Likes: 5, Thread: ptr(1), ReplyTo: ptr(1)},
+			sp + "<b>#комментатор17</b>\n\n" + sp + "раз\n\n" + sp + "два\n\n" + sp + "2017-07-14 05:40 · ❤️ 5",
+		},
+		{
+			"reply without text has no empty paragraph",
+			content.Comment{From: ptr(17), Date: date, Thread: ptr(1)},
+			sp + "<b>#комментатор17</b>\n\n" + sp + "2017-07-14 05:40",
+		},
+		{
+			"deleted reply is shifted too",
+			content.Comment{From: ptr(17), Deleted: true, Date: date, Thread: ptr(1)},
+			sp + "<b>#комментатор17</b>\n\n" + sp + "<i>комментарий удалён</i>",
+		},
+		{
+			// no thread around it: it stands on its own, the quote shows the rest
+			"old style reply is not shifted",
+			content.Comment{From: ptr(17), Text: "привет", Date: date, ReplyTo: ptr(1)},
+			"<b>#комментатор17</b>\n\nпривет" + stamp,
 		},
 		{
 			"likes go after the date",

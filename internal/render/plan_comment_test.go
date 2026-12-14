@@ -31,15 +31,16 @@ func TestPlanCommentKinds(t *testing.T) {
 		files int
 	}{
 		{"no media", commentWith("привет"), KindText, 0},
-		{"photo", commentWith("привет", photo0), KindPhoto, 1},
-		{"sticker goes as a photo", commentWith("", sticker), KindPhoto, 1},
-		{"video", commentWith("", video), KindVideo, 1},
-		{"gif", commentWith("", gif), KindAnimation, 1},
-		{"document", commentWith("", pdf), KindDocument, 1},
-		{"audio", commentWith("", audio), KindAudio, 1},
-		{"two photos", commentWith("", photo0, photo1), KindAlbum, 2},
+		{"photo", commentWith("привет", photo0), KindRich, 1},
+		{"sticker", commentWith("", sticker), KindRich, 1},
+		{"video", commentWith("", video), KindRich, 1},
+		{"gif", commentWith("", gif), KindRich, 1},
+		{"document", commentWith("", pdf), KindRich, 1},
+		{"audio", commentWith("", audio), KindRich, 1},
+		{"two photos", commentWith("", photo0, photo1), KindRich, 2},
 		{"photo and audio", commentWith("", photo0, audio), KindRich, 2},
 		{"long text alone", commentWith(strings.Repeat("я", 3800)), KindText, 0},
+		{"text over the message limit", commentWith(strings.Repeat("я", 4100)), KindRich, 0},
 		{"long text with a photo", commentWith(strings.Repeat("я", 1100), photo0), KindRich, 1},
 	}
 	for _, tt := range tests {
@@ -117,6 +118,45 @@ func TestPlanCommentRich(t *testing.T) {
 	}
 }
 
+// The order is the one VK has: author, text, media, date.
+func TestPlanCommentRichOrder(t *testing.T) {
+	photo0 := content.Attachment{Type: "photo", File: "photo_0.jpg"}
+	photo1 := content.Attachment{Type: "photo", File: "photo_1.jpg"}
+	pdf := content.Attachment{Type: "doc", File: "doc_0.pdf"}
+	const (
+		img0 = `<img src="tg://photo?id=m0"/>`
+		img1 = `<img src="tg://photo?id=m1"/>`
+		doc1 = `<tg-document src="tg://document?id=m1"></tg-document>`
+		name = "<b>#комментатор17</b>"
+		date = "<p>1970-01-01 00:00</p>"
+	)
+	noAuthor := commentWith("", photo0)
+	noAuthor.From = nil
+
+	tests := []struct {
+		name string
+		c    content.Comment
+		want string
+	}{
+		{"text and photo", commentWith("привет", photo0), "<p>" + name + "<br><br>привет</p>" + img0 + date},
+		{"photo alone", commentWith("", photo0), "<p>" + name + "</p>" + img0 + date},
+		{"no author, no text", noAuthor, img0 + date},
+		{"photos form a collage", commentWith("", photo0, photo1), "<p>" + name + "</p><tg-collage>" + img0 + img1 + "</tg-collage>" + date},
+		{"a document cannot be in a collage", commentWith("", photo0, pdf), "<p>" + name + "</p>" + img0 + doc1 + date},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := PlanComment("export", tt.c, nil, time.UTC)
+			if err != nil {
+				t.Fatalf("PlanComment: %v", err)
+			}
+			if m.Text != tt.want {
+				t.Errorf("text =\n%s\nwant\n%s", m.Text, tt.want)
+			}
+		})
+	}
+}
+
 func TestPlanCommentErrors(t *testing.T) {
 	tests := []struct {
 		name string
@@ -156,7 +196,7 @@ func TestPrepareComment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareComment: %v", err)
 	}
-	if m.Kind != KindPhoto || len(m.Files) != 1 {
+	if m.Kind != KindRich || len(m.Files) != 1 {
 		t.Errorf("message = %+v, want one photo", m)
 	}
 
