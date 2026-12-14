@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -22,21 +23,22 @@ import (
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(logger); err != nil {
-		logger.Error("tg pгblication failed", "err", err)
+		logger.Error("post with comments failed", "err", err)
 		os.Exit(1)
 	}
 }
 
 // replyWithTimeout gives every comment its own time limit.
-func replyWithTimeout(ctx context.Context, c *telegram.Client, replyTo int, text string) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+func replyWithTimeout(ctx context.Context, cli *telegram.Retrying, msg render.Message) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel() // runs after every comment
-	return c.Reply(ctx, replyTo, text)
+	return cli.Send(ctx, msg)
 }
 
 func run(logger *slog.Logger) error {
 	postNr := flag.Int("nr", 0, "index of the post in the manifest")
 	postID := flag.Int64("id", 0, "VK id of the post; overrides -nr")
+	commentID := flag.Int64("comment", 0, "VK id of a comment: send only this one, under the post; 0 sends all")
 	flag.Parse()
 
 	err := dotenv.Load(".env")
@@ -71,12 +73,14 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("create commenter client: %w", err)
 	}
 
+	retrying := telegram.NewRetrying(commenter, 3, logger)
+
 	posts, err := content.LoadPosts(conf.ContentRoot)
 	if err != nil {
 		return fmt.Errorf("load content: %w", err)
 	}
 
-	p, err := pickPost(posts, *postNr, *postID)
+	p, err := content.PickPost(posts, *postNr, *postID)
 	if err != nil {
 		return err
 	}
@@ -85,6 +89,15 @@ func run(logger *slog.Logger) error {
 	comments, err := content.LoadComments(conf.ContentRoot)
 	if err != nil {
 		return fmt.Errorf("load comments: %w", err)
+	}
+
+	toSend := content.ThreadOrder(content.RestoreDeleted(comments[p.ID]))
+	if *commentID != 0 {
+		i := slices.IndexFunc(toSend, func(c content.Comment) bool { return c.ID == *commentID })
+		if i < 0 {
+			return fmt.Errorf("no comment %d under post %d", *commentID, p.ID)
+		}
+		toSend = toSend[i : i+1]
 	}
 
 	groups, err := content.LoadGroups(conf.ContentRoot)
@@ -97,7 +110,7 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("time load location: %w", err)
 	}
 
-	plan, err := render.Prepare(conf.ContentRoot, p, loc)
+	plan, err := render.PreparePost(conf.ContentRoot, p, loc)
 	if err != nil {
 		return fmt.Errorf("prepare render: %w", err)
 	}
@@ -105,7 +118,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("send message: %w", err)
 	}
-	logger.Info("message sent", "msg_id", postMsgID)
+	logger.Info("post sent", "post_id", p.ID, "kind", plan.Kind, "msg_id", postMsgID)
 
 	discussionMsgID, err := telegram.WaitDiscussionCopy(sendCtx, conf.TelegramCommenterToken, conf.TelegramCommentsChatID, postMsgID)
 	if err != nil {
@@ -114,16 +127,20 @@ func run(logger *slog.Logger) error {
 
 	tgComments := map[int64]int{}
 
-	for _, c := range render.ThreadOrder(render.RestoreDeleted(comments[p.ID])) {
-		text := render.CommentText(c, groups, loc)
-		replyTo := replyTarget(c, tgComments, discussionMsgID)
-
-		replyMsgID, err := replyWithTimeout(ctx, commenter, replyTo, text)
+	for _, c := range toSend {
+		msg, err := render.PrepareComment(conf.ContentRoot, c, groups, loc)
 		if err != nil {
-			return fmt.Errorf("send comment: %w", err)
+			return fmt.Errorf("render comment: %w", err)
+		}
+
+		msg.ReplyTo = replyTarget(c, tgComments, discussionMsgID)
+
+		replyMsgID, err := replyWithTimeout(ctx, retrying, msg)
+		if err != nil {
+			return fmt.Errorf("send comment %d: %w", c.ID, err)
 		}
 		tgComments[c.ID] = replyMsgID
-		logger.Info("reply sent", "replyMsgID", replyMsgID)
+		logger.Info("comment sent", "comment_id", c.ID, "kind", msg.Kind, "msg_id", replyMsgID, "reply_to", msg.ReplyTo)
 		err = telegram.SleepCtx(ctx, 5*time.Second)
 		if err != nil {
 			return fmt.Errorf("sleep between comments: %w", err)
@@ -147,20 +164,4 @@ func replyTarget(c content.Comment, sent map[int64]int, postCopy int) int {
 		}
 	}
 	return postCopy
-}
-
-// pickPost finds a post by VK id when id is set, otherwise by index in the manifest.
-func pickPost(posts []content.Post, nr int, id int64) (content.Post, error) {
-	if id != 0 {
-		for _, p := range posts {
-			if p.ID == id {
-				return p, nil
-			}
-		}
-		return content.Post{}, fmt.Errorf("post with id %d not found", id)
-	}
-	if nr < 0 || nr >= len(posts) {
-		return content.Post{}, fmt.Errorf("post index %d out of range [0, %d)", nr, len(posts))
-	}
-	return posts[nr], nil
 }

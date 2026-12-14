@@ -161,7 +161,7 @@ func (p *parser) escape(s string) string {
 			return vkmarkup.Escape(s)
 		}
 	}
-	return vkmarkup.StripMarkdown(s)
+	return vkmarkup.EscapeKeepLinks(s)
 }
 
 // begin starts a new block, closing the previous one if a tag was left open.

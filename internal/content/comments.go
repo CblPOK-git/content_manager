@@ -60,3 +60,56 @@ func checkThreads(cs []Comment) error {
 	}
 	return nil
 }
+
+// MissingCommentFiles returns attachment files of the comment absent from its folder.
+func MissingCommentFiles(root string, c Comment) []string {
+	return missingFiles(filepath.Join(root, c.Dir), c.Attachments)
+}
+
+// RestoreDeleted adds a deleted stand-in for every comment that is replied
+// to but missing from the export, right before its first reply.
+func RestoreDeleted(cs []Comment) []Comment {
+	seen := map[int64]bool{}
+	var allComments []Comment
+	for _, c := range cs {
+		if c.ReplyTo != nil && !seen[*c.ReplyTo] {
+			allComments = append(
+				allComments,
+				Comment{
+					ID:      *c.ReplyTo,
+					Date:    c.Date,
+					From:    c.ReplyToUser,
+					Thread:  c.Thread,
+					Text:    "",
+					Deleted: true,
+				},
+			)
+			seen[*c.ReplyTo] = true
+		}
+		seen[c.ID] = true
+		allComments = append(allComments, c)
+	}
+	return allComments
+}
+
+// ThreadOrder puts every top-level comment right before its replies.
+func ThreadOrder(cs []Comment) []Comment {
+	threads := map[int64][]Comment{}
+
+	for _, c := range cs {
+		if c.Thread != nil {
+			threads[*c.Thread] = append(threads[*c.Thread], c)
+		}
+	}
+
+	var result []Comment
+
+	for _, c := range cs {
+		if c.Thread == nil {
+			result = append(result, c)
+			result = append(result, threads[c.ID]...)
+		}
+	}
+
+	return result
+}

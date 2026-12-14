@@ -122,7 +122,7 @@ func TestEscape(t *testing.T) {
 	}
 }
 
-func TestStripMarkdown(t *testing.T) {
+func TestEscapeKeepLinks(t *testing.T) {
 	tests := []struct {
 		name string
 		in   string
@@ -144,8 +144,8 @@ func TestStripMarkdown(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := StripMarkdown(tt.in); got != tt.want {
-				t.Errorf("StripMarkdown(%q)\n got  %q\n want %q", tt.in, got, tt.want)
+			if got := EscapeKeepLinks(tt.in); got != tt.want {
+				t.Errorf("EscapeKeepLinks(%q)\n got  %q\n want %q", tt.in, got, tt.want)
 			}
 		})
 	}

@@ -57,7 +57,7 @@ func run() error {
 			fail(err.Error(), p.ID)
 			continue
 		}
-		msg, err := render.Plan(*root, p, text, repost, loc)
+		msg, err := render.PlanPost(*root, p, text, repost, loc)
 		if err != nil {
 			_, reason, found := strings.Cut(err.Error(), ": ")
 			if found {

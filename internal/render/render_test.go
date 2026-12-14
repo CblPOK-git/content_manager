@@ -12,7 +12,7 @@ import (
 
 const testRoot = "../content/testdata/export"
 
-func TestCaption(t *testing.T) {
+func TestPostCaption(t *testing.T) {
 	views := int64(500)
 
 	tests := []struct {
@@ -43,7 +43,7 @@ func TestCaption(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Caption(tt.post, tt.text, time.UTC)
+			got := postCaption(tt.post, tt.text, time.UTC)
 			if got != tt.want {
 				t.Errorf("got  %q\nwant %q", got, tt.want)
 			}
@@ -51,7 +51,7 @@ func TestCaption(t *testing.T) {
 	}
 }
 
-func TestPlan(t *testing.T) {
+func TestPlanPost(t *testing.T) {
 	posts, err := content.LoadPosts(testRoot)
 	if err != nil {
 		t.Fatalf("load fixtures: %v", err)
@@ -81,7 +81,7 @@ func TestPlan(t *testing.T) {
 		wantErr   bool
 		wantKind  Kind
 		wantFiles []string    // file names relative to the post dir
-		wantText  string      // expected message text; empty means Caption(post, text)
+		wantText  string      // expected message text; empty means postCaption(post, text)
 		wantIDs   []string    // rich media ids; nil means not checked
 		wantTypes []MediaType // file types passed to telegram; nil means not checked
 
@@ -129,7 +129,7 @@ func TestPlan(t *testing.T) {
 			text:      "Кошки или собаки?",
 			wantKind:  KindAudio,
 			wantFiles: []string{"audio_0.mp3"},
-			wantText: Caption(posts[3], "Кошки или собаки?\n\n"+
+			wantText: postCaption(posts[3], "Кошки или собаки?\n\n"+
 				"📊 Кошки или собаки? (100 проголосовало)\n"+
 				"▮▮▮▮▮ 29% | Кошки\n"+
 				"▮▮▮▮▮▮▮▮▮▮▮▮▮▮ 71% | Собаки", time.UTC),
@@ -267,7 +267,7 @@ func TestPlan(t *testing.T) {
 			text:      "жми [#alias|сюда|https://e.com/a_b]",
 			wantKind:  KindPhoto,
 			wantFiles: []string{"photo_0.jpg"},
-			wantText:  Caption(inline(), "жми сюда https://e.com/a_b", time.UTC),
+			wantText:  postCaption(inline(), "жми сюда https://e.com/a_b", time.UTC),
 		},
 		{
 			name:      "rich: eleven photos",
@@ -330,7 +330,7 @@ func TestPlan(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msg, err := Plan(testRoot, tt.post, tt.text, tt.repostText, time.UTC)
+			msg, err := PlanPost(testRoot, tt.post, tt.text, tt.repostText, time.UTC)
 
 			if tt.wantErr {
 				if err == nil {
@@ -354,7 +354,7 @@ func TestPlan(t *testing.T) {
 			} else {
 				wantText := tt.wantText
 				if wantText == "" {
-					wantText = Caption(tt.post, tt.text, time.UTC)
+					wantText = postCaption(tt.post, tt.text, time.UTC)
 				}
 				if msg.Text != wantText {
 					t.Errorf("text = %q, want %q", msg.Text, wantText)
@@ -530,7 +530,7 @@ func TestDisplayName(t *testing.T) {
 	}
 }
 
-func TestPlanDocumentNames(t *testing.T) {
+func TestPlanPostDocumentNames(t *testing.T) {
 	pdf := content.Attachment{Type: "doc", File: "doc_0.pdf", Title: "Заявление.pdf"}
 	gif := content.Attachment{Type: "doc", File: "doc_1.mp4", Title: "котик.gif", Animation: true}
 	photo := content.Attachment{Type: "photo", File: "photo_0.jpg"}
@@ -550,7 +550,7 @@ func TestPlanDocumentNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msg, err := Plan(testRoot, tt.post, "", "", time.UTC)
+			msg, err := PlanPost(testRoot, tt.post, "", "", time.UTC)
 			if err != nil {
 				t.Fatalf("Plan: %v", err)
 			}

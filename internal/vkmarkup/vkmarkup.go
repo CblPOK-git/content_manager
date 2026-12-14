@@ -38,7 +38,7 @@ func ToPlain(s string) string {
 // and escaped, so the result can go into a rich message as is.
 func ToRich(s string) string {
 	return convert(s, style{
-		text: StripMarkdown,
+		text: EscapeKeepLinks,
 		link: markdownLink,
 	})
 }
@@ -148,10 +148,10 @@ func Escape(s string) string {
 // urlRe finds bare addresses in text.
 var urlRe = regexp.MustCompile(`https?://[^\s<>]+`)
 
-// StripMarkdown escapes text like Escape, but keeps bare addresses clickable:
+// EscapeKeepLinks escapes text like Escape, but keeps bare addresses clickable:
 // escaping would break them, so they become autolinks <https://...>, which
 // markdown does not parse inside.
-func StripMarkdown(s string) string {
+func EscapeKeepLinks(s string) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range urlRe.FindAllStringIndex(s, -1) {

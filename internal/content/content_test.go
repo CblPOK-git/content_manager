@@ -149,7 +149,7 @@ func articlePost(file string) Post {
 	return Post{Dir: "posts/000005", Attachments: []Attachment{{Type: "article", File: file}}}
 }
 
-func TestMissingFiles(t *testing.T) {
+func TestMissingPostFiles(t *testing.T) {
 	posts, err := LoadPosts(testRoot)
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -187,9 +187,36 @@ func TestMissingFiles(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := MissingFiles(testRoot, tt.post)
+			got := MissingPostFiles(testRoot, tt.post)
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPickPost(t *testing.T) {
+	posts := []Post{{ID: 30}, {ID: 10}, {ID: 20}}
+	tests := []struct {
+		name    string
+		nr      int
+		id      int64
+		want    int64
+		wantErr bool
+	}{
+		{"first by default", 0, 0, 30, false},
+		{"by index", 2, 0, 20, false},
+		{"by id", 0, 10, 10, false},
+		{"id wins over index", 2, 10, 10, false},
+		{"no such id", 0, 99, 0, true},
+		{"index past the end", 3, 0, 0, true},
+		{"negative index", -1, 0, 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := PickPost(posts, tt.nr, tt.id)
+			if (err != nil) != tt.wantErr || p.ID != tt.want {
+				t.Errorf("PickPost = post %d, %v; want post %d, error %v", p.ID, err, tt.want, tt.wantErr)
 			}
 		})
 	}

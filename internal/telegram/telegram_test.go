@@ -19,6 +19,7 @@ import (
 type capturedRequest struct {
 	method      string
 	richMessage string            // raw rich_message form field
+	form        map[string]string // all plain form fields
 	files       map[string]string // form part name -> content
 	filenames   map[string]string // file name Telegram shows -> content
 }
@@ -35,6 +36,10 @@ func newFakeClient(t *testing.T) (*Client, *capturedRequest) {
 			t.Errorf("parse multipart: %v", err)
 		}
 		got.richMessage = r.FormValue("rich_message")
+		got.form = map[string]string{}
+		for name := range r.MultipartForm.Value {
+			got.form[name] = r.FormValue(name)
+		}
 		for name, headers := range r.MultipartForm.File {
 			f, _ := headers[0].Open()
 			data, _ := io.ReadAll(f)
@@ -43,7 +48,11 @@ func newFakeClient(t *testing.T) (*Client, *capturedRequest) {
 			got.filenames[headers[0].Filename] = string(data)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"ok":true,"result":{"message_id":42,"date":1,"chat":{"id":-100,"type":"channel"}}}`)
+		msg := `{"message_id":42,"date":1,"chat":{"id":-100,"type":"channel"}}`
+		if got.method == "sendMediaGroup" {
+			msg = "[" + msg + "]" // an album is a list of messages
+		}
+		io.WriteString(w, `{"ok":true,"result":`+msg+`}`)
 	}))
 	t.Cleanup(srv.Close)
 
@@ -77,7 +86,7 @@ func TestSendRich(t *testing.T) {
 		{Path: pdf, Type: "document", ID: "m2"},
 	}
 
-	msgID, err := c.sendRich(context.Background(), markdown, files)
+	msgID, err := c.sendRich(context.Background(), render.Message{Text: markdown, Files: files})
 	if err != nil {
 		t.Fatalf("sendRich: %v", err)
 	}
@@ -149,7 +158,7 @@ func TestSendRichErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c, got := newFakeClient(t)
-			_, err := c.sendRich(context.Background(), "x", []render.File{tt.file})
+			_, err := c.sendRich(context.Background(), render.Message{Text: "x", Files: []render.File{tt.file}})
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
@@ -175,7 +184,7 @@ func TestSendRichDocumentNames(t *testing.T) {
 		{Path: b, Type: "document", ID: "m1", Name: "Заявление.pdf"},
 		{Path: c3, Type: "document", ID: "m2"},
 	}
-	if _, err := c.sendRich(context.Background(), "x", files); err != nil {
+	if _, err := c.sendRich(context.Background(), render.Message{Text: "x", Files: files}); err != nil {
 		t.Fatalf("sendRich: %v", err)
 	}
 	wantFiles := map[string]string{"Заявление.pdf": "A", "m1.pdf": "B", "m2.pdf": "C"}
@@ -217,6 +226,85 @@ func TestSendDocumentName(t *testing.T) {
 			if got.filenames[tt.wantName] != "PDF" {
 				t.Errorf("uploads = %v, want %q", got.filenames, tt.wantName)
 			}
+		})
+	}
+}
+
+// Every kind of message can be a reply and can hold HTML; posts are neither.
+func TestSendReplyAndHTML(t *testing.T) {
+	dir := t.TempDir()
+	photo := render.File{Path: writeFile(t, dir, "photo_0.jpg", "PHOTO"), Type: render.MediaPhoto, ID: "m0"}
+	video := render.File{Path: writeFile(t, dir, "video_0.mp4", "VIDEO"), Type: render.MediaVideo, ID: "m1"}
+	audio := render.File{Path: writeFile(t, dir, "audio_0.mp3", "AUDIO"), Type: render.MediaAudio, ID: "m2"}
+	doc := render.File{Path: writeFile(t, dir, "doc_0.pdf", "PDF"), Type: render.MediaDocument, ID: "m3"}
+
+	tests := []struct {
+		kind   render.Kind
+		files  []render.File
+		method string
+	}{
+		{render.KindText, nil, "sendMessage"},
+		{render.KindPhoto, []render.File{photo}, "sendPhoto"},
+		{render.KindVideo, []render.File{video}, "sendVideo"},
+		{render.KindAudio, []render.File{audio}, "sendAudio"},
+		{render.KindAnimation, []render.File{video}, "sendAnimation"},
+		{render.KindDocument, []render.File{doc}, "sendDocument"},
+		{render.KindAlbum, []render.File{photo, video}, "sendMediaGroup"},
+		{render.KindRich, []render.File{photo, audio}, "sendRichMessage"},
+	}
+	// where the text and its format go differs by method
+	check := func(t *testing.T, got *capturedRequest, html bool) {
+		t.Helper()
+		switch got.method {
+		case "sendRichMessage":
+			field := `"markdown":"TEXT"`
+			if html {
+				field = `"html":"TEXT"`
+			}
+			if !strings.Contains(got.richMessage, field) {
+				t.Errorf("rich_message = %s, want %s", got.richMessage, field)
+			}
+		case "sendMediaGroup":
+			if strings.Count(got.form["media"], `"caption":"TEXT"`) != 1 {
+				t.Errorf("media = %s, want the caption once", got.form["media"])
+			}
+			if has := strings.Contains(got.form["media"], `"parse_mode":"HTML"`); has != html {
+				t.Errorf("media = %s, HTML mode %v, want %v", got.form["media"], has, html)
+			}
+		default:
+			if got.form["text"]+got.form["caption"] != "TEXT" {
+				t.Errorf("form = %v, want the text", got.form)
+			}
+			if has := got.form["parse_mode"] == "HTML"; has != html {
+				t.Errorf("parse_mode = %q, want HTML: %v", got.form["parse_mode"], html)
+			}
+		}
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.method, func(t *testing.T) {
+			c, got := newFakeClient(t)
+			m := render.Message{Kind: tt.kind, Text: "TEXT", Files: tt.files}
+
+			if _, err := c.Send(context.Background(), m); err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if got.method != tt.method {
+				t.Errorf("method = %q, want %q", got.method, tt.method)
+			}
+			if v, ok := got.form["reply_parameters"]; ok {
+				t.Errorf("reply_parameters = %s, want none", v)
+			}
+			check(t, got, false)
+
+			m.HTML, m.ReplyTo = true, 900
+			if _, err := c.Send(context.Background(), m); err != nil {
+				t.Fatalf("Send reply: %v", err)
+			}
+			if v := got.form["reply_parameters"]; !strings.Contains(v, `"message_id":900`) {
+				t.Errorf("reply_parameters = %q, want message 900", v)
+			}
+			check(t, got, true)
 		})
 	}
 }

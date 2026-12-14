@@ -1,0 +1,244 @@
+package render
+
+import (
+	"fmt"
+	"html"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cblpok-git/content_manager/internal/article"
+	"github.com/cblpok-git/content_manager/internal/content"
+	"github.com/cblpok-git/content_manager/internal/vkmarkup"
+)
+
+func postCaption(p content.Post, text string, loc *time.Location) string {
+	delimiter := ""
+	if len(text) != 0 {
+		delimiter = "\n\n"
+	}
+	return text + delimiter + postStats(p, loc)
+}
+
+// richCaption appends the stats to rich markdown that already has hard breaks.
+// A blank line there is only a paragraph gap, smaller than in a plain caption,
+// so a line with a lone hard break ("\") adds a real empty line.
+func richCaption(p content.Post, text string, loc *time.Location) string {
+	text = strings.TrimRight(text, "\n")
+	if text == "" {
+		return postStats(p, loc)
+	}
+	return text + "\n\n\\\n" + postStats(p, loc)
+}
+
+// postStats is the bottom line: date, likes, reposts, comments, views.
+func postStats(p content.Post, loc *time.Location) string {
+	var parts []string
+	parts = append(parts, formatDate(p.Date, loc))
+	parts = append(parts, "❤️ "+fmt.Sprintf("%d", p.Likes))
+	parts = append(parts, "📢 "+fmt.Sprintf("%d", p.Reposts))
+	parts = append(parts, "💬 "+fmt.Sprintf("%d", p.Comments))
+	if p.Views != nil {
+		parts = append(parts, "👁 "+fmt.Sprintf("%d", *p.Views))
+	}
+
+	return strings.Join(parts, " · ")
+
+}
+
+// PlanPost renders a post with its attachments, ready to be sent.
+func PlanPost(root string, p content.Post, postText, repostText string, loc *time.Location) (Message, error) {
+	rawText := postText // rich messages convert VK markup on their own, into markdown links
+	postText = vkmarkup.ToPlain(postText)
+	repostText = vkmarkup.ToPlain(repostText)
+
+	media, lines, articles, err := splitAttachments(p.Attachments, p.Problems)
+	if err != nil {
+		return Message{}, fmt.Errorf("post %d: split post attachments: %w", p.ID, err)
+	}
+
+	caption := postCaption(p, embedTextAttachments(postText, lines), loc)
+
+	kind, files, err := planMedia(root, p.Dir, media)
+	if err != nil {
+		return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
+	}
+	if kind == KindVideo && len(postText) == 0 && media[0].Title != "" {
+		caption = media[0].Title + "\n" + caption
+	}
+
+	if !fitsIntoOrdinaryMessage(kind, caption) {
+		kind = KindRich
+	}
+	if p.Repost != nil || len(articles) > 0 {
+		kind = KindRich
+	}
+	if kind == KindRich {
+		// media links in attachment order, then the escaped caption
+		var b strings.Builder
+		for _, f := range files {
+			fmt.Fprintf(&b, "![](tg://%s?id=%s)\n\n", f.Type, f.ID) // media must be a separate block
+		}
+		escaped := make([]string, len(lines))
+		for i, l := range lines {
+			escaped[i] = vkmarkup.EscapeKeepLinks(l)
+		}
+		body := embedTextAttachments(vkmarkup.ToRich(rawText), escaped)
+		for _, a := range articles {
+			md, articleFiles, err := renderArticle(filepath.Join(root, p.Dir), a)
+			if err != nil {
+				return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
+			}
+			files = append(files, articleFiles...)
+			body = joinBlocks(body, md)
+		}
+		text := body
+		if p.Repost != nil {
+			text = "\n\n---\n\n" + text
+			var repostTextWithDeleted string
+
+			if p.Repost.Deleted {
+				repostTextWithDeleted = "[" + p.Repost.DeletedReason + "]\n"
+			} else {
+				repostTextWithDeleted = repostText + "\n"
+			}
+
+			repostAttachments, repostLines, repostArticles, err := splitAttachments(p.Repost.Attachments, p.Repost.Problems)
+			if err != nil {
+				return Message{}, fmt.Errorf("post %d: split repost attachments: %w", p.ID, err)
+			}
+
+			for _, l := range repostLines {
+				repostTextWithDeleted = repostTextWithDeleted + "\n" + l
+			}
+			// markdown is not parsed inside the quote, so the article goes after it
+			for i := len(repostArticles) - 1; i >= 0; i-- {
+				md, articleFiles, err := renderArticle(filepath.Join(root, p.Dir), repostArticles[i])
+				if err != nil {
+					return Message{}, fmt.Errorf("post %d: repost: %w", p.ID, err)
+				}
+				files = append(files, articleFiles...)
+				text = joinBlocks(md, text)
+			}
+			text = "\n\n" + htmlQuote(repostTextWithDeleted) + "\n\n" + text
+
+			var repostMedia strings.Builder
+			for i, a := range repostAttachments {
+				tgType, err := tgMediaType(a)
+				if err != nil {
+					return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
+				}
+				repostAttachment := mediaFile(root, p.Dir, a, tgType, "m"+strconv.Itoa(100+i))
+				files = append(files, repostAttachment)
+				fmt.Fprintf(&repostMedia, "\n![](tg://%s?id=%s)\n\n", repostAttachment.Type, repostAttachment.ID)
+			}
+			text = repostMedia.String() + text
+
+			var repostFromName string
+			if p.Repost.FromName != nil {
+				repostFromName = *p.Repost.FromName
+			} else {
+				repostFromName = "NULL"
+			}
+			text = "\n\n<blockquote><cite>" + repostFromName + "</cite>repost from</blockquote>\n\n" + text
+			text = "\n\n---\n\n" + text
+		}
+		text = hardBreaks(text) // markdown joins single newlines
+		text = richCaption(p, text, loc)
+		b.WriteString(text)
+		caption = b.String()
+	}
+
+	return Message{Kind: kind, Text: caption, Files: files}, nil
+}
+
+// mediaIDRe is what Telegram accepts as a rich media id.
+var mediaIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// renderArticle turns an exported article (dir is the post folder) into rich
+// markdown: a heading with the title, then paragraphs and images in order.
+// An image id is its file name without the extension: article files are
+// numbered across the post and its original, so the id is unique in the message.
+func renderArticle(dir string, a content.Attachment) (string, []File, error) {
+	f, err := os.Open(filepath.Join(dir, a.File))
+	if err != nil {
+		return "", nil, fmt.Errorf("open article: %w", err)
+	}
+	defer f.Close()
+
+	art, err := article.Parse(f)
+	if err != nil {
+		return "", nil, fmt.Errorf("article %s: %w", a.File, err)
+	}
+	title := art.Title // already escaped by the parser
+	if title == "" {
+		title = vkmarkup.EscapeKeepLinks(a.Title)
+	}
+
+	blocks := []string{"# 📰 " + title}
+	var files []File
+	for _, b := range art.Blocks {
+		switch b.Kind {
+		case article.Paragraph:
+			blocks = append(blocks, b.Text)
+		case article.Heading:
+			blocks = append(blocks, strings.Repeat("#", b.Level)+" "+b.Text)
+		case article.Image:
+			id := strings.TrimSuffix(b.Src, filepath.Ext(b.Src))
+			if !mediaIDRe.MatchString(id) {
+				return "", nil, fmt.Errorf("article %s: image %q: bad media id", a.File, b.Src)
+			}
+			files = append(files, File{Path: filepath.Join(dir, b.Src), Type: MediaPhoto, ID: id})
+			link := "![](tg://photo?id=" + id + ")"
+			if b.Text != "" {
+				link = "![](tg://photo?id=" + id + ` "` + b.Text + `")`
+			}
+			blocks = append(blocks, link)
+		}
+	}
+	return strings.Join(blocks, "\n\n"), files, nil
+}
+
+// joinBlocks joins two markdown parts with a blank line, skipping empty ones.
+func joinBlocks(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + "\n\n" + b
+}
+
+// hardBreaks turns single newlines into markdown hard line breaks ("\" + newline).
+// Blank lines stay blank: they separate paragraphs and media blocks, and rich
+// messages accept media only as a separate block.
+func hardBreaks(s string) string {
+	lines := strings.Split(s, "\n")
+	// VK texts often separate paragraphs with " \n \n": a space-only line must
+	// count as blank, and trailing spaces mean nothing (two of them would even
+	// be a markdown hard break of their own)
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " \t")
+	}
+	for i := 0; i < len(lines)-1; i++ {
+		if lines[i] != "" && lines[i+1] != "" && !isMediaLink(lines[i]) && !isMediaLink(lines[i+1]) {
+			lines[i] += `\`
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func isMediaLink(line string) bool {
+	return strings.HasPrefix(line, "![](tg://")
+}
+
+// htmlQuote renders text as a rich message <blockquote>. Markdown is not parsed
+// inside HTML blocks, so line breaks become <br> instead of "\" and the text is
+// HTML-escaped instead of markdown-escaped. The result is a single line, so
+// hardBreaks leaves it alone.
+func htmlQuote(text string) string {
+	text = strings.TrimSpace(text)
+	text = strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")
+	return "<blockquote>" + text + "</blockquote>"
+}

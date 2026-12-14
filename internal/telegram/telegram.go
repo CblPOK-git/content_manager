@@ -29,10 +29,28 @@ func New(ctx context.Context, token string, chatID int64) (*Client, error) {
 	return &Client{bot: b, chatID: chatID}, nil
 }
 
-func (c *Client) sendText(ctx context.Context, text string) (int, error) {
+// replyParams is nil when m is not a reply: the field is left out of the request.
+func replyParams(m render.Message) *models.ReplyParameters {
+	if m.ReplyTo == 0 {
+		return nil
+	}
+	return &models.ReplyParameters{MessageID: m.ReplyTo}
+}
+
+// parseMode is empty for plain text: the field is left out of the request.
+func parseMode(m render.Message) models.ParseMode {
+	if m.HTML {
+		return models.ParseModeHTML
+	}
+	return ""
+}
+
+func (c *Client) sendText(ctx context.Context, m render.Message) (int, error) {
 	msg, err := c.bot.SendMessage(ctx, &bot.SendMessageParams{
-		ChatID: c.chatID,
-		Text:   text,
+		ChatID:          c.chatID,
+		Text:            m.Text,
+		ParseMode:       parseMode(m),
+		ReplyParameters: replyParams(m),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("send message: %w", err)
@@ -40,17 +58,20 @@ func (c *Client) sendText(ctx context.Context, text string) (int, error) {
 	return msg.ID, nil
 }
 
-func (c *Client) sendPhoto(ctx context.Context, path, caption string) (int, error) {
-	f, err := os.Open(path)
+func (c *Client) sendPhoto(ctx context.Context, m render.Message) (int, error) {
+	file := m.Files[0]
+	f, err := os.Open(file.Path)
 	if err != nil {
 		return 0, fmt.Errorf("open photo: %w", err)
 	}
 	defer f.Close()
 
 	msg, err := c.bot.SendPhoto(ctx, &bot.SendPhotoParams{
-		ChatID:  c.chatID,
-		Photo:   &models.InputFileUpload{Filename: filepath.Base(path), Data: f},
-		Caption: caption,
+		ChatID:          c.chatID,
+		Photo:           &models.InputFileUpload{Filename: filepath.Base(file.Path), Data: f},
+		Caption:         m.Text,
+		ParseMode:       parseMode(m),
+		ReplyParameters: replyParams(m),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("send photo: %w", err)
@@ -58,17 +79,20 @@ func (c *Client) sendPhoto(ctx context.Context, path, caption string) (int, erro
 	return msg.ID, nil
 }
 
-func (c *Client) sendVideo(ctx context.Context, path, videoTitle string, caption string) (int, error) {
-	f, err := os.Open(path)
+func (c *Client) sendVideo(ctx context.Context, m render.Message) (int, error) {
+	file := m.Files[0]
+	f, err := os.Open(file.Path)
 	if err != nil {
 		return 0, fmt.Errorf("open video: %w", err)
 	}
 	defer f.Close()
 
 	msg, err := c.bot.SendVideo(ctx, &bot.SendVideoParams{
-		ChatID:  c.chatID,
-		Video:   &models.InputFileUpload{Filename: videoTitle, Data: f},
-		Caption: caption,
+		ChatID:          c.chatID,
+		Video:           &models.InputFileUpload{Filename: file.Title, Data: f},
+		Caption:         m.Text,
+		ParseMode:       parseMode(m),
+		ReplyParameters: replyParams(m),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("send video: %w", err)
@@ -76,19 +100,22 @@ func (c *Client) sendVideo(ctx context.Context, path, videoTitle string, caption
 	return msg.ID, nil
 }
 
-func (c *Client) sendAudio(ctx context.Context, path, audioTitle string, audioPerformer string, caption string) (int, error) {
-	f, err := os.Open(path)
+func (c *Client) sendAudio(ctx context.Context, m render.Message) (int, error) {
+	file := m.Files[0]
+	f, err := os.Open(file.Path)
 	if err != nil {
 		return 0, fmt.Errorf("open audio: %w", err)
 	}
 	defer f.Close()
 
 	msg, err := c.bot.SendAudio(ctx, &bot.SendAudioParams{
-		ChatID:    c.chatID,
-		Audio:     &models.InputFileUpload{Filename: audioPerformer + " - " + audioTitle, Data: f},
-		Caption:   caption,
-		Title:     audioTitle,
-		Performer: audioPerformer,
+		ChatID:          c.chatID,
+		Audio:           &models.InputFileUpload{Filename: file.Artist + " - " + file.Title, Data: f},
+		Caption:         m.Text,
+		ParseMode:       parseMode(m),
+		ReplyParameters: replyParams(m),
+		Title:           file.Title,
+		Performer:       file.Artist,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("send audio: %w", err)
@@ -96,17 +123,20 @@ func (c *Client) sendAudio(ctx context.Context, path, audioTitle string, audioPe
 	return msg.ID, nil
 }
 
-func (c *Client) sendAnimation(ctx context.Context, path, caption string) (int, error) {
-	f, err := os.Open(path)
+func (c *Client) sendAnimation(ctx context.Context, m render.Message) (int, error) {
+	file := m.Files[0]
+	f, err := os.Open(file.Path)
 	if err != nil {
 		return 0, fmt.Errorf("open animation: %w", err)
 	}
 	defer f.Close()
 
 	msg, err := c.bot.SendAnimation(ctx, &bot.SendAnimationParams{
-		ChatID:    c.chatID,
-		Animation: &models.InputFileUpload{Filename: filepath.Base(path), Data: f},
-		Caption:   caption,
+		ChatID:          c.chatID,
+		Animation:       &models.InputFileUpload{Filename: filepath.Base(file.Path), Data: f},
+		Caption:         m.Text,
+		ParseMode:       parseMode(m),
+		ReplyParameters: replyParams(m),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("send animation: %w", err)
@@ -114,21 +144,25 @@ func (c *Client) sendAnimation(ctx context.Context, path, caption string) (int, 
 	return msg.ID, nil
 }
 
-func (c *Client) sendDocument(ctx context.Context, path, docName string, caption string) (int, error) {
-	f, err := os.Open(path)
+func (c *Client) sendDocument(ctx context.Context, m render.Message) (int, error) {
+	file := m.Files[0]
+	f, err := os.Open(file.Path)
 	if err != nil {
 		return 0, fmt.Errorf("open document: %w", err)
 	}
 	defer f.Close()
 
+	docName := file.Name
 	if docName == "" {
-		docName = filepath.Base(path)
+		docName = filepath.Base(file.Path)
 	}
 
 	msg, err := c.bot.SendDocument(ctx, &bot.SendDocumentParams{
-		ChatID:   c.chatID,
-		Document: &models.InputFileUpload{Filename: docName, Data: f},
-		Caption:  caption,
+		ChatID:          c.chatID,
+		Document:        &models.InputFileUpload{Filename: docName, Data: f},
+		Caption:         m.Text,
+		ParseMode:       parseMode(m),
+		ReplyParameters: replyParams(m),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("send document: %w", err)
@@ -136,9 +170,9 @@ func (c *Client) sendDocument(ctx context.Context, path, docName string, caption
 	return msg.ID, nil
 }
 
-func (c *Client) sendAlbum(ctx context.Context, files []render.File, caption string) (int, error) {
+func (c *Client) sendAlbum(ctx context.Context, m render.Message) (int, error) {
 	var media []models.InputMedia
-	for i, file := range files {
+	for i, file := range m.Files {
 		f, err := os.Open(file.Path)
 		if err != nil {
 			return 0, fmt.Errorf("open album file: %w", err)
@@ -149,14 +183,14 @@ func (c *Client) sendAlbum(ctx context.Context, files []render.File, caption str
 		// caption only on the first item: Telegram shows it under the whole album
 		itemCaption := ""
 		if i == 0 {
-			itemCaption = caption
+			itemCaption = m.Text
 		}
 
 		switch file.Type {
 		case render.MediaPhoto:
-			media = append(media, &models.InputMediaPhoto{Media: attach, MediaAttachment: f, Caption: itemCaption})
+			media = append(media, &models.InputMediaPhoto{Media: attach, MediaAttachment: f, Caption: itemCaption, ParseMode: parseMode(m)})
 		case render.MediaVideo:
-			media = append(media, &models.InputMediaVideo{Media: attach, MediaAttachment: f, Caption: itemCaption})
+			media = append(media, &models.InputMediaVideo{Media: attach, MediaAttachment: f, Caption: itemCaption, ParseMode: parseMode(m)})
 		default:
 			return 0, fmt.Errorf("got wrong type %s in photo+video album", file.Type)
 
@@ -164,8 +198,9 @@ func (c *Client) sendAlbum(ctx context.Context, files []render.File, caption str
 	}
 
 	msgs, err := c.bot.SendMediaGroup(ctx, &bot.SendMediaGroupParams{
-		ChatID: c.chatID,
-		Media:  media, // []models.InputMedia
+		ChatID:          c.chatID,
+		Media:           media, // []models.InputMedia
+		ReplyParameters: replyParams(m),
 	})
 
 	if err != nil {
@@ -175,14 +210,15 @@ func (c *Client) sendAlbum(ctx context.Context, files []render.File, caption str
 	return msgs[0].ID, nil
 }
 
-// sendRich sends a rich message (Bot API 10.1+). The markdown references every
-// file by its ID, e.g. ![](tg://photo?id=m0). Animations must arrive as "video":
+// sendRich sends a rich message (Bot API 10.1+). The text is rich markdown, or
+// rich HTML when m.HTML is set. It references every file by its ID, e.g.
+// ![](tg://photo?id=m0) or <img src="tg://photo?id=m0"/>. Animations must arrive as "video":
 // gif documents are rejected inside rich messages.
-func (c *Client) sendRich(ctx context.Context, markdown string, files []render.File) (int, error) {
+func (c *Client) sendRich(ctx context.Context, m render.Message) (int, error) {
 	var media []models.InputRichMessageMedia
 	used := map[string]bool{} // attach names must be unique in a request
 
-	for _, file := range files {
+	for _, file := range m.Files {
 		if file.ID == "" {
 			return 0, fmt.Errorf("rich media %s: empty id", file.Path)
 		}
@@ -203,28 +239,33 @@ func (c *Client) sendRich(ctx context.Context, markdown string, files []render.F
 		used[name] = true
 		attach := "attach://" + name
 
-		var m models.InputMedia
+		var input models.InputMedia
 		switch file.Type {
 		case render.MediaPhoto:
-			m = &models.InputMediaPhoto{Media: attach, MediaAttachment: f}
+			input = &models.InputMediaPhoto{Media: attach, MediaAttachment: f}
 		case render.MediaVideo:
-			m = &models.InputMediaVideo{Media: attach, MediaAttachment: f}
+			input = &models.InputMediaVideo{Media: attach, MediaAttachment: f}
 		case render.MediaAudio:
-			m = &models.InputMediaAudio{Media: attach, MediaAttachment: f, Title: file.Title, Performer: file.Artist}
+			input = &models.InputMediaAudio{Media: attach, MediaAttachment: f, Title: file.Title, Performer: file.Artist}
 		case render.MediaDocument:
-			m = &models.InputMediaDocument{Media: attach, MediaAttachment: f}
+			input = &models.InputMediaDocument{Media: attach, MediaAttachment: f}
 		default:
 			return 0, fmt.Errorf("rich media %s: unsupported type %q", file.Path, file.Type)
 		}
-		media = append(media, models.InputRichMessageMedia{ID: file.ID, Media: m})
+		media = append(media, models.InputRichMessageMedia{ID: file.ID, Media: input})
+	}
+
+	rich := models.InputRichMessage{Media: media}
+	if m.HTML {
+		rich.HTML = m.Text
+	} else {
+		rich.Markdown = m.Text
 	}
 
 	msg, err := c.bot.SendRichMessage(ctx, &bot.SendRichMessageParams{
-		ChatID: c.chatID,
-		RichMessage: models.InputRichMessage{
-			Markdown: markdown,
-			Media:    media,
-		},
+		ChatID:          c.chatID,
+		RichMessage:     rich,
+		ReplyParameters: replyParams(m),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("send rich message: %w", err)
@@ -237,21 +278,21 @@ func (c *Client) Send(ctx context.Context, msgPlan render.Message) (int, error) 
 	var err error
 	switch msgPlan.Kind {
 	case render.KindText:
-		msgID, err = c.sendText(ctx, msgPlan.Text)
+		msgID, err = c.sendText(ctx, msgPlan)
 	case render.KindPhoto:
-		msgID, err = c.sendPhoto(ctx, msgPlan.Files[0].Path, msgPlan.Text)
+		msgID, err = c.sendPhoto(ctx, msgPlan)
 	case render.KindVideo:
-		msgID, err = c.sendVideo(ctx, msgPlan.Files[0].Path, msgPlan.Files[0].Title, msgPlan.Text)
+		msgID, err = c.sendVideo(ctx, msgPlan)
 	case render.KindAudio:
-		msgID, err = c.sendAudio(ctx, msgPlan.Files[0].Path, msgPlan.Files[0].Title, msgPlan.Files[0].Artist, msgPlan.Text)
+		msgID, err = c.sendAudio(ctx, msgPlan)
 	case render.KindAnimation:
-		msgID, err = c.sendAnimation(ctx, msgPlan.Files[0].Path, msgPlan.Text)
+		msgID, err = c.sendAnimation(ctx, msgPlan)
 	case render.KindDocument:
-		msgID, err = c.sendDocument(ctx, msgPlan.Files[0].Path, msgPlan.Files[0].Name, msgPlan.Text)
+		msgID, err = c.sendDocument(ctx, msgPlan)
 	case render.KindAlbum:
-		msgID, err = c.sendAlbum(ctx, msgPlan.Files, msgPlan.Text)
+		msgID, err = c.sendAlbum(ctx, msgPlan)
 	case render.KindRich:
-		msgID, err = c.sendRich(ctx, msgPlan.Text, msgPlan.Files)
+		msgID, err = c.sendRich(ctx, msgPlan)
 	default:
 		return 0, fmt.Errorf("attachment type is not supported yet")
 	}
@@ -259,20 +300,4 @@ func (c *Client) Send(ctx context.Context, msgPlan render.Message) (int, error) 
 		return msgID, fmt.Errorf("send tg msg: %w", err)
 	}
 	return msgID, nil
-}
-
-// Reply sends an HTML text as a reply to the message replyTo of the chat.
-func (c *Client) Reply(ctx context.Context, replyTo int, text string) (int, error) {
-	msg, err := c.bot.SendMessage(
-		ctx,
-		&bot.SendMessageParams{
-			ChatID:          c.chatID,
-			Text:            text,
-			ParseMode:       models.ParseModeHTML,
-			ReplyParameters: &models.ReplyParameters{MessageID: replyTo},
-		})
-	if err != nil {
-		return 0, fmt.Errorf("reply to message: %w", err)
-	}
-	return msg.ID, nil
 }

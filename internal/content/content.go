@@ -91,6 +91,22 @@ func LoadPosts(root string) ([]Post, error) {
 	return file.Posts, nil
 }
 
+// PickPost finds a post by VK id when id is set, otherwise by index in the manifest.
+func PickPost(posts []Post, nr int, id int64) (Post, error) {
+	if id != 0 {
+		for _, p := range posts {
+			if p.ID == id {
+				return p, nil
+			}
+		}
+		return Post{}, fmt.Errorf("post with id %d not found", id)
+	}
+	if nr < 0 || nr >= len(posts) {
+		return Post{}, fmt.Errorf("post index %d out of range [0, %d)", nr, len(posts))
+	}
+	return posts[nr], nil
+}
+
 func readOptional(fname string) (string, error) {
 	data, err := os.ReadFile(fname)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -120,13 +136,18 @@ func ReadTexts(root string, p Post) (postText, repostText string, err error) {
 	return strings.TrimSpace(postText), strings.TrimSpace(repostText), nil
 }
 
-// MissingFiles returns attachment files listed in the manifest but absent from the post folder
-func MissingFiles(root string, p Post) []string {
+// MissingPostFiles returns attachment files listed in the manifest but absent from the post folder
+func MissingPostFiles(root string, p Post) []string {
 	attachments := append([]Attachment{}, p.Attachments...)
 	if p.Repost != nil {
 		attachments = append(attachments, p.Repost.Attachments...)
 	}
 
+	return missingFiles(filepath.Join(root, p.Dir), attachments)
+}
+
+// missingFiles returns the attachment files absent from dir, a post or comment folder.
+func missingFiles(dir string, attachments []Attachment) []string {
 	var missing []string
 
 	for _, a := range attachments {
@@ -134,13 +155,13 @@ func MissingFiles(root string, p Post) []string {
 			continue
 		}
 
-		_, err := os.Stat(filepath.Join(root, p.Dir, a.File))
+		_, err := os.Stat(filepath.Join(dir, a.File))
 		if err != nil {
 			missing = append(missing, a.File+": not found")
 			continue
 		}
 		if a.Type == "article" {
-			missing = append(missing, missingArticleImages(filepath.Join(root, p.Dir), a.File)...)
+			missing = append(missing, missingArticleImages(dir, a.File)...)
 		}
 	}
 	return missing

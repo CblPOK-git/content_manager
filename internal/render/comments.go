@@ -12,58 +12,10 @@ import (
 	"github.com/cblpok-git/content_manager/internal/vkmarkup"
 )
 
-// RestoreDeleted adds a deleted stand-in for every comment that is replied
-// to but missing from the export, right before its first reply.
-func RestoreDeleted(cs []content.Comment) []content.Comment {
-	seen := map[int64]bool{}
-	var allComments []content.Comment
-	for _, c := range cs {
-		if c.ReplyTo != nil && !seen[*c.ReplyTo] {
-			allComments = append(
-				allComments,
-				content.Comment{
-					ID:      *c.ReplyTo,
-					Date:    c.Date,
-					From:    c.ReplyToUser,
-					Thread:  c.Thread,
-					Text:    "",
-					Deleted: true,
-				},
-			)
-			seen[*c.ReplyTo] = true
-		}
-		seen[c.ID] = true
-		allComments = append(allComments, c)
-	}
-	return allComments
-}
-
-// ThreadOrder puts every top-level comment right before its replies.
-func ThreadOrder(cs []content.Comment) []content.Comment {
-	threads := map[int64][]content.Comment{}
-
-	for _, c := range cs {
-		if c.Thread != nil {
-			threads[*c.Thread] = append(threads[*c.Thread], c)
-		}
-	}
-
-	var result []content.Comment
-
-	for _, c := range cs {
-		if c.Thread == nil {
-			result = append(result, c)
-			result = append(result, threads[c.ID]...)
-		}
-	}
-
-	return result
-}
-
-// CommentText renders a comment as Telegram HTML: the author, the text, then
+// commentText renders a comment as Telegram HTML: the author, the text, then
 // the date and likes, separated by blank lines. A deleted comment shows only
 // its author, if known. groups gives the names of the groups that comment.
-func CommentText(c content.Comment, groups map[int64]content.Group, loc *time.Location) string {
+func commentText(c content.Comment, textAttachments []string, groups map[int64]content.Group, loc *time.Location) string {
 	var parts []string
 	if a := author(c, groups); a != "" {
 		parts = append(parts, a)
@@ -74,8 +26,10 @@ func CommentText(c content.Comment, groups map[int64]content.Group, loc *time.Lo
 		return strings.Join(parts, "\n\n")
 	}
 
-	if c.Text != "" {
-		parts = append(parts, html.EscapeString(vkmarkup.ToPlain(c.Text)))
+	commentBody := embedTextAttachments(c.Text, textAttachments)
+
+	if commentBody != "" {
+		parts = append(parts, html.EscapeString(vkmarkup.ToPlain(commentBody)))
 	}
 	stats := formatDate(c.Date, loc)
 	if c.Likes != 0 {
@@ -86,20 +40,20 @@ func CommentText(c content.Comment, groups map[int64]content.Group, loc *time.Lo
 }
 
 // author is the first line of a comment, a hashtag, so a tap finds all the
-// comments of that author in the group. Empty when the author is unknown.
+// comments of that author in the group. The name comes from groups; most
+// people have none and go by number. Empty when the author is unknown.
 func author(c content.Comment, groups map[int64]content.Group) string {
-	switch {
-	case c.From == nil:
+	if c.From == nil {
 		return ""
-	case *c.From < 0:
-		if tag := hashtag(groups[*c.From].Name); tag != "" {
-			return "<b>#" + html.EscapeString(tag) + "</b>"
-		}
-		// no name: the id, without "-" since a hashtag stops at it
-		return fmt.Sprintf("<b>#сообщество%d</b>", -*c.From)
-	default:
-		return fmt.Sprintf("<b>#комментатор%d</b>", *c.From)
 	}
+	if tag := hashtag(groups[*c.From].Name); tag != "" {
+		return "<b>#" + html.EscapeString(tag) + "</b>"
+	}
+	if *c.From < 0 {
+		// the id goes without "-", since a hashtag stops at it
+		return fmt.Sprintf("<b>#сообщество%d</b>", -*c.From)
+	}
+	return fmt.Sprintf("<b>#комментатор%d</b>", *c.From)
 }
 
 // hashtag turns a name into a hashtag body: a hashtag holds only letters,
@@ -124,4 +78,54 @@ func hashtag(name string) string {
 		return ""
 	}
 	return b.String()
+}
+
+// PlanComment renders a comment with its attachments, ready to be sent.
+func PlanComment(root string, c content.Comment, groups map[int64]content.Group, loc *time.Location) (Message, error) {
+	media, textAttachments, articles, err := splitAttachments(c.Attachments, c.Problems)
+	if err != nil {
+		return Message{}, fmt.Errorf("comment %d: %w", c.ID, err)
+	}
+	if len(articles) != 0 {
+		return Message{}, fmt.Errorf("comment %d: unsupported attachment type article", c.ID)
+	}
+	kind, files, err := planMedia(root, c.Dir, media)
+	if err != nil {
+		return Message{}, fmt.Errorf("comment %d: %w", c.ID, err)
+	}
+
+	text := commentText(c, textAttachments, groups, loc)
+	if !fitsIntoOrdinaryMessage(kind, text) {
+		kind = KindRich
+	}
+
+	if kind == KindRich {
+		// media links in attachment order, then the escaped caption
+		var b strings.Builder
+		for _, f := range files {
+			b.WriteString(htmlMediaTag(f))
+		}
+		b.WriteString("<p>")
+		b.WriteString(strings.ReplaceAll(text, "\n", "<br>"))
+		b.WriteString("</p>")
+		text = b.String()
+	}
+
+	return Message{Kind: kind, Text: text, Files: files, HTML: true}, nil
+
+}
+
+// htmlMediaTag refers to an uploaded file from rich HTML.
+func htmlMediaTag(f File) string {
+	src := fmt.Sprintf("tg://%s?id=%s", f.Type, f.ID)
+	switch f.Type {
+	case MediaPhoto:
+		return `<img src="` + src + `"/>`
+	case MediaVideo:
+		return `<video src="` + src + `"></video>`
+	case MediaAudio:
+		return `<audio src="` + src + `"></audio>`
+	default:
+		return `<tg-document src="` + src + `"></tg-document>`
+	}
 }

@@ -57,7 +57,7 @@ func (publ *Publisher) PublishNext(ctx context.Context, posts []content.Post) (p
 		return postID, true, err
 	}
 
-	plan, err := render.Prepare(publ.root, post, publ.loc)
+	plan, err := render.PreparePost(publ.root, post, publ.loc)
 	if err != nil {
 		return fail(err)
 	}

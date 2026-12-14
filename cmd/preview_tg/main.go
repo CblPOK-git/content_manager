@@ -23,7 +23,7 @@ import (
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(logger); err != nil {
-		logger.Error("tg piblication failed", "err", err)
+		logger.Error("tg publication failed", "err", err)
 		os.Exit(1)
 	}
 }
@@ -59,13 +59,9 @@ func run(logger *slog.Logger) error {
 	id := flag.Int64("id", 0, "VK id of the post; overrides -nr")
 	flag.Parse()
 
-	p, err := pickPost(posts, *nr, *id)
+	p, err := content.PickPost(posts, *nr, *id)
 	if err != nil {
 		return err
-	}
-	missing := content.MissingFiles(conf.ContentRoot, p)
-	if missing != nil {
-		return fmt.Errorf("post %d: missing files: %v", p.ID, missing)
 	}
 
 	loc, err := time.LoadLocation("Europe/Moscow")
@@ -73,29 +69,16 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("time load location: %w", err)
 	}
 
-	plan, err := render.Prepare(conf.ContentRoot, p, loc)
+	plan, err := render.PreparePost(conf.ContentRoot, p, loc)
+	if err != nil {
+		return fmt.Errorf("prepare post: %w", err)
+	}
 
 	msgID, err := cli.Send(sendCtx, plan)
 	if err != nil {
 		return fmt.Errorf("send message: %w", err)
 	}
-	logger.Info("message sent", "msg_id", msgID)
+	logger.Info("post sent", "post_id", p.ID, "kind", plan.Kind, "msg_id", msgID)
 
 	return nil
-}
-
-// pickPost finds a post by VK id when id is set, otherwise by index in the manifest.
-func pickPost(posts []content.Post, nr int, id int64) (content.Post, error) {
-	if id != 0 {
-		for _, p := range posts {
-			if p.ID == id {
-				return p, nil
-			}
-		}
-		return content.Post{}, fmt.Errorf("post with id %d not found", id)
-	}
-	if nr < 0 || nr >= len(posts) {
-		return content.Post{}, fmt.Errorf("post index %d out of range [0, %d)", nr, len(posts))
-	}
-	return posts[nr], nil
 }
