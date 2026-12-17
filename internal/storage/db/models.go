@@ -8,12 +8,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type TgComment struct {
+	SourceCommentID int64
+	SourcePostID    int64
+	ChatID          int64
+	Status          string
+	MessageID       pgtype.Int8
+	Error           pgtype.Text
+	CreatedAt       pgtype.Timestamptz
+	SentAt          pgtype.Timestamptz
+}
+
 type TgPost struct {
-	SourcePostID int64
-	ChatID       int64
-	Status       string
-	MessageID    pgtype.Int8
-	Error        pgtype.Text
-	CreatedAt    pgtype.Timestamptz
-	SentAt       pgtype.Timestamptz
+	SourcePostID    int64
+	ChatID          int64
+	Status          string
+	MessageID       pgtype.Int8
+	Error           pgtype.Text
+	CreatedAt       pgtype.Timestamptz
+	SentAt          pgtype.Timestamptz
+	DiscussionMsgID pgtype.Int8
 }

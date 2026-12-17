@@ -11,9 +11,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const discussionCopy = `-- name: DiscussionCopy :one
+SELECT discussion_msg_id FROM tg_posts WHERE source_post_id = $1 AND chat_id = $2
+`
+
+type DiscussionCopyParams struct {
+	SourcePostID int64
+	ChatID       int64
+}
+
+func (q *Queries) DiscussionCopy(ctx context.Context, arg DiscussionCopyParams) (pgtype.Int8, error) {
+	row := q.db.QueryRow(ctx, discussionCopy, arg.SourcePostID, arg.ChatID)
+	var discussion_msg_id pgtype.Int8
+	err := row.Scan(&discussion_msg_id)
+	return discussion_msg_id, err
+}
+
 const interruptedWhileSending = `-- name: InterruptedWhileSending :execrows
 UPDATE tg_posts
-SET status = 'failed', error = 'interrupted while sending; check the channel by hand'
+SET status = 'unknown', error = 'interrupted while sending; check the channel by hand'
 WHERE chat_id = $1 AND status = 'sending'
 `
 
@@ -59,6 +75,25 @@ type MessageSentParams struct {
 
 func (q *Queries) MessageSent(ctx context.Context, arg MessageSentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, messageSent, arg.MessageID, arg.SourcePostID, arg.ChatID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setDiscussionCopy = `-- name: SetDiscussionCopy :execrows
+UPDATE tg_posts
+SET discussion_msg_id = $1 WHERE source_post_id = $2 AND chat_id = $3 AND status = 'sent'
+`
+
+type SetDiscussionCopyParams struct {
+	DiscussionMsgID pgtype.Int8
+	SourcePostID    int64
+	ChatID          int64
+}
+
+func (q *Queries) SetDiscussionCopy(ctx context.Context, arg SetDiscussionCopyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setDiscussionCopy, arg.DiscussionMsgID, arg.SourcePostID, arg.ChatID)
 	if err != nil {
 		return 0, err
 	}

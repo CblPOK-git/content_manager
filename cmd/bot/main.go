@@ -68,7 +68,7 @@ func run(logger *slog.Logger) error {
 	sender := telegram.NewRetrying(cli, 3, logger)
 
 	publ := publisher.New(s, sender, conf.TelegramChannelID, conf.ContentRoot, loc)
-	n, err := s.FailInterrupted(sendCtx, conf.TelegramChannelID)
+	n, err := s.MarkInterrupted(sendCtx, conf.TelegramChannelID)
 	if err != nil {
 		return fmt.Errorf("mark interrupted as failed: %w", err)
 	}

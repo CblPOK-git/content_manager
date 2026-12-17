@@ -13,10 +13,16 @@ WHERE source_post_id = sqlc.arg(source_post_id) AND chat_id = sqlc.arg(chat_id) 
 
 -- name: InterruptedWhileSending :execrows
 UPDATE tg_posts
-SET status = 'failed', error = 'interrupted while sending; check the channel by hand'
+SET status = 'unknown', error = 'interrupted while sending; check the channel by hand'
 WHERE chat_id = sqlc.arg(chat_id) AND status = 'sending';
 
 
 -- name: TouchedPostIDs :many
 SELECT source_post_id FROM tg_posts WHERE chat_id = sqlc.arg(chat_id);
 
+-- name: SetDiscussionCopy :execrows
+UPDATE tg_posts
+SET discussion_msg_id = sqlc.arg(discussion_msg_id) WHERE source_post_id = sqlc.arg(source_post_id) AND chat_id = sqlc.arg(chat_id) AND status = 'sent';
+
+-- name: DiscussionCopy :one
+SELECT discussion_msg_id FROM tg_posts WHERE source_post_id = sqlc.arg(source_post_id) AND chat_id = sqlc.arg(chat_id);

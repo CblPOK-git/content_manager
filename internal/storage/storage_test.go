@@ -28,8 +28,10 @@ func newTestStorage(t *testing.T) (*Storage, int64) {
 	chatID := rand.Int64N(1<<40) + 1
 
 	t.Cleanup(func() {
-		if _, err := s.pool.Exec(ctx, "DELETE FROM tg_posts WHERE chat_id = $1", chatID); err != nil {
-			t.Errorf("cleanup: %v", err)
+		for _, table := range []string{"tg_posts", "tg_comments"} {
+			if _, err := s.pool.Exec(ctx, "DELETE FROM "+table+" WHERE chat_id = $1", chatID); err != nil {
+				t.Errorf("cleanup %s: %v", table, err)
+			}
 		}
 		s.Close()
 	})
@@ -175,7 +177,7 @@ func TestTakenPostIDs(t *testing.T) {
 	}
 }
 
-func TestFailInterrupted(t *testing.T) {
+func TestMarkInterrupted(t *testing.T) {
 	s, chat := newTestStorage(t)
 	ctx := context.Background()
 
@@ -199,16 +201,17 @@ func TestFailInterrupted(t *testing.T) {
 		s.pool.Exec(ctx, "DELETE FROM tg_posts WHERE chat_id = $1", chat+1)
 	})
 
-	n, err := s.FailInterrupted(ctx, chat)
+	n, err := s.MarkInterrupted(ctx, chat)
 	if err != nil {
-		t.Fatalf("FailInterrupted: %v", err)
+		t.Fatalf("MarkInterrupted: %v", err)
 	}
 	if n != 1 {
 		t.Errorf("n = %d, want 1", n)
 	}
 
-	if r := readRow(t, s, 1, chat); r.status != "failed" || r.errText == nil || r.messageID != nil || r.sent {
-		t.Errorf("stuck post = %+v, want failed with a reason", r)
+	// it may be in the channel or not: unknown, not failed
+	if r := readRow(t, s, 1, chat); r.status != "unknown" || r.errText == nil || r.messageID != nil || r.sent {
+		t.Errorf("stuck post = %+v, want unknown with a reason", r)
 	}
 	if r := readRow(t, s, 2, chat); r.status != "sent" || r.messageID == nil || *r.messageID != 42 {
 		t.Errorf("sent post = %+v, want untouched", r)
@@ -221,8 +224,221 @@ func TestFailInterrupted(t *testing.T) {
 	}
 
 	// nothing stuck any more: a second run changes nothing
-	n, err = s.FailInterrupted(ctx, chat)
+	n, err = s.MarkInterrupted(ctx, chat)
 	if err != nil || n != 0 {
 		t.Errorf("second run = %d, %v; want 0, nil", n, err)
+	}
+}
+
+func TestDiscussionCopy(t *testing.T) {
+	s, chat := newTestStorage(t)
+	ctx := context.Background()
+
+	// no copy before the post is sent, and none can be set
+	if _, ok, err := s.DiscussionCopy(ctx, 1, chat); err != nil || ok {
+		t.Errorf("post never started: ok = %v, err = %v; want false, nil", ok, err)
+	}
+	if err := s.StartPost(ctx, 1, chat); err != nil {
+		t.Fatalf("StartPost: %v", err)
+	}
+	if err := s.SetDiscussionCopy(ctx, 1, chat, 900); err == nil {
+		t.Error("SetDiscussionCopy of a post in sending state: want error")
+	}
+
+	if err := s.MarkSent(ctx, 1, chat, 42); err != nil {
+		t.Fatalf("MarkSent: %v", err)
+	}
+	// sent, but the copy is not caught yet
+	if _, ok, err := s.DiscussionCopy(ctx, 1, chat); err != nil || ok {
+		t.Errorf("copy not caught: ok = %v, err = %v; want false, nil", ok, err)
+	}
+
+	if err := s.SetDiscussionCopy(ctx, 1, chat, 900); err != nil {
+		t.Fatalf("SetDiscussionCopy: %v", err)
+	}
+	id, ok, err := s.DiscussionCopy(ctx, 1, chat)
+	if err != nil || !ok || id != 900 {
+		t.Errorf("DiscussionCopy = %d, %v, %v; want 900, true, nil", id, ok, err)
+	}
+	if r := readRow(t, s, 1, chat); r.status != "sent" || r.messageID == nil || *r.messageID != 42 {
+		t.Errorf("row = %+v, want still sent with message id 42", r)
+	}
+}
+
+// readComment reads the stored state of a comment.
+func readComment(t *testing.T, s *Storage, commentID, chatID int64) row {
+	t.Helper()
+	var r row
+	err := s.pool.QueryRow(context.Background(),
+		"SELECT status, message_id, error, sent_at IS NOT NULL FROM tg_comments WHERE source_comment_id = $1 AND chat_id = $2",
+		commentID, chatID).Scan(&r.status, &r.messageID, &r.errText, &r.sent)
+	if err != nil {
+		t.Fatalf("read comment %d/%d: %v", commentID, chatID, err)
+	}
+	return r
+}
+
+func TestStartComment(t *testing.T) {
+	s, chat := newTestStorage(t)
+	ctx := context.Background()
+
+	if err := s.StartComment(ctx, 11, 1, chat); err != nil {
+		t.Fatalf("StartComment: %v", err)
+	}
+	r := readComment(t, s, 11, chat)
+	if r.status != "sending" || r.messageID != nil || r.errText != nil || r.sent {
+		t.Errorf("row = %+v, want sending without message id, error, sent_at", r)
+	}
+
+	// being sent right now: taken
+	if err := s.StartComment(ctx, 11, 1, chat); !errors.Is(err, ErrAlreadyTaken) {
+		t.Errorf("StartComment while sending: err = %v, want ErrAlreadyTaken", err)
+	}
+}
+
+// A comment Telegram refused can be tried again; a sent one or one that may be
+// in the group already cannot.
+func TestStartCommentAgain(t *testing.T) {
+	s, chat := newTestStorage(t)
+	ctx := context.Background()
+
+	// 11 failed, 12 sent, 13 interrupted
+	for _, id := range []int64{11, 12, 13} {
+		if err := s.StartComment(ctx, id, 1, chat); err != nil {
+			t.Fatalf("StartComment %d: %v", id, err)
+		}
+	}
+	if err := s.MarkCommentFailed(ctx, 11, chat, errors.New("bad request")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkCommentSent(ctx, 12, chat, 42); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MarkCommentsInterrupted(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.StartComment(ctx, 11, 1, chat); err != nil {
+		t.Errorf("StartComment after failed: %v", err)
+	}
+	if r := readComment(t, s, 11, chat); r.status != "sending" || r.errText != nil {
+		t.Errorf("retried comment = %+v, want sending with the old error cleared", r)
+	}
+	for _, id := range []int64{12, 13} {
+		if err := s.StartComment(ctx, id, 1, chat); !errors.Is(err, ErrAlreadyTaken) {
+			t.Errorf("StartComment %d: err = %v, want ErrAlreadyTaken", id, err)
+		}
+	}
+}
+
+func TestMarkComment(t *testing.T) {
+	s, chat := newTestStorage(t)
+	ctx := context.Background()
+
+	for _, id := range []int64{11, 12} {
+		if err := s.StartComment(ctx, id, 1, chat); err != nil {
+			t.Fatalf("StartComment %d: %v", id, err)
+		}
+	}
+	if err := s.MarkCommentSent(ctx, 11, chat, 42); err != nil {
+		t.Fatalf("MarkCommentSent: %v", err)
+	}
+	if r := readComment(t, s, 11, chat); r.status != "sent" || r.messageID == nil || *r.messageID != 42 || !r.sent {
+		t.Errorf("sent comment = %+v, want sent with message id 42 and sent_at", r)
+	}
+	if err := s.MarkCommentFailed(ctx, 12, chat, errors.New("bad request")); err != nil {
+		t.Fatalf("MarkCommentFailed: %v", err)
+	}
+	if r := readComment(t, s, 12, chat); r.status != "failed" || r.errText == nil || *r.errText != "bad request" || r.messageID != nil {
+		t.Errorf("failed comment = %+v, want failed with the error text", r)
+	}
+
+	// only a comment in sending state can be marked
+	if err := s.MarkCommentSent(ctx, 11, chat, 43); err == nil {
+		t.Error("MarkCommentSent of a sent comment: want error")
+	}
+	if err := s.MarkCommentFailed(ctx, 11, chat, errors.New("x")); err == nil {
+		t.Error("MarkCommentFailed of a sent comment: want error")
+	}
+	if err := s.MarkCommentSent(ctx, 99, chat, 44); err == nil {
+		t.Error("MarkCommentSent of a comment never started: want error")
+	}
+}
+
+func TestMarkCommentsInterrupted(t *testing.T) {
+	s, chat := newTestStorage(t)
+	ctx := context.Background()
+
+	// 11 is stuck in sending, 12 is sent
+	for _, id := range []int64{11, 12} {
+		if err := s.StartComment(ctx, id, 1, chat); err != nil {
+			t.Fatalf("StartComment %d: %v", id, err)
+		}
+	}
+	if err := s.MarkCommentSent(ctx, 12, chat, 42); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := s.MarkCommentsInterrupted(ctx, chat)
+	if err != nil || n != 1 {
+		t.Fatalf("MarkCommentsInterrupted = %d, %v; want 1, nil", n, err)
+	}
+	if r := readComment(t, s, 11, chat); r.status != "unknown" || r.errText == nil {
+		t.Errorf("stuck comment = %+v, want unknown with a reason", r)
+	}
+	if r := readComment(t, s, 12, chat); r.status != "sent" {
+		t.Errorf("sent comment = %+v, want untouched", r)
+	}
+	// posts are a table of their own
+	if err := s.StartPost(ctx, 1, chat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MarkCommentsInterrupted(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+	if r := readRow(t, s, 1, chat); r.status != "sending" {
+		t.Errorf("post = %+v, want still sending", r)
+	}
+}
+
+func TestCommentsOfPost(t *testing.T) {
+	s, chat := newTestStorage(t)
+	ctx := context.Background()
+
+	got, err := s.CommentsOfPost(ctx, 1, chat)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("no comments yet: got %v, %v; want none", got, err)
+	}
+
+	// under post 1: 11 sent, 12 failed, 13 sending; 21 is under post 2
+	for _, c := range []struct{ id, post int64 }{{11, 1}, {12, 1}, {13, 1}, {21, 2}} {
+		if err := s.StartComment(ctx, c.id, c.post, chat); err != nil {
+			t.Fatalf("StartComment %d: %v", c.id, err)
+		}
+	}
+	if err := s.MarkCommentSent(ctx, 11, chat, 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkCommentFailed(ctx, 12, chat, errors.New("x")); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err = s.CommentsOfPost(ctx, 1, chat)
+	if err != nil {
+		t.Fatalf("CommentsOfPost: %v", err)
+	}
+	want := map[int64]CommentState{
+		11: {Status: "sent", MessageID: 42},
+		12: {Status: "failed"},
+		13: {Status: "sending"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+
+	// the same post in another chat is a separate publication
+	other, err := s.CommentsOfPost(ctx, 1, chat+1)
+	if err != nil || len(other) != 0 {
+		t.Errorf("other chat: got %v, %v; want none", other, err)
 	}
 }
