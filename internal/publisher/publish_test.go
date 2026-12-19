@@ -3,6 +3,7 @@ package publisher
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/cblpok-git/content_manager/internal/content"
 	"github.com/cblpok-git/content_manager/internal/render"
 	"github.com/cblpok-git/content_manager/internal/storage"
+	"github.com/go-telegram/bot"
 )
 
 // testRoot is the small export used by the content tests: posts 1-5, post 5 is an ad.
@@ -87,13 +89,13 @@ func (s *fakeSender) Send(ctx context.Context, m render.Message) (int, error) {
 	return 100 + len(s.sent), nil // message ids 101, 102, ...
 }
 
-func newTestPublisher(t *testing.T, store Store, sender Sender) *Publisher {
+func newTestPublisher(t *testing.T, store Store, sender Sender) *Poster {
 	t.Helper()
 	loc, err := time.LoadLocation("Europe/Moscow")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(store, sender, -1001, testRoot, loc)
+	return NewPoster(store, sender, -1001, testRoot, loc)
 }
 
 func testPosts(t *testing.T) []content.Post {
@@ -187,7 +189,7 @@ func TestPublishNextTakenErrorOnlyAds(t *testing.T) {
 
 func TestPublishNextSendError(t *testing.T) {
 	store := newFakeStore()
-	sender := &fakeSender{err: errors.New("Bad Request: IMAGE_PROCESS_FAILED")}
+	sender := &fakeSender{err: fmt.Errorf("%w, IMAGE_PROCESS_FAILED", bot.ErrorBadRequest)}
 	pub := newTestPublisher(t, store, sender)
 
 	_, _, err := pub.PublishNext(context.Background(), testPosts(t))
@@ -197,6 +199,20 @@ func TestPublishNextSendError(t *testing.T) {
 	r := store.rows[1]
 	if r == nil || r.status != "failed" || !strings.Contains(r.reason, "IMAGE_PROCESS_FAILED") {
 		t.Errorf("row of post 1 = %+v, want failed with the send error", r)
+	}
+}
+
+// No answer from Telegram: the post may be in the channel, so it is not failed.
+func TestPublishNextNoAnswer(t *testing.T) {
+	store := newFakeStore()
+	pub := newTestPublisher(t, store, &fakeSender{err: context.DeadlineExceeded})
+
+	_, _, err := pub.PublishNext(context.Background(), testPosts(t))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the send error", err)
+	}
+	if r := store.rows[1]; r == nil || r.status != "sending" {
+		t.Errorf("row of post 1 = %+v, want still sending", r)
 	}
 }
 

@@ -205,3 +205,37 @@ func TestNewRetryingSleeps(t *testing.T) {
 		t.Fatal("sleep is nil: the first retry would panic")
 	}
 }
+
+func TestRefused(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"bad request", fmt.Errorf("%w, message is too long", bot.ErrorBadRequest), true},
+		{"forbidden", fmt.Errorf("%w, bot was kicked", bot.ErrorForbidden), true},
+		{"unauthorized", bot.ErrorUnauthorized, true},
+		{"not found", bot.ErrorNotFound, true},
+		{"conflict", bot.ErrorConflict, true},
+		{"too many requests", &bot.TooManyRequestsError{RetryAfter: 5}, true},
+		{"group migrated", &bot.MigrateError{MigrateToChatID: 1}, true},
+		{"timeout", context.DeadlineExceeded, false},
+		{"interrupted", context.Canceled, false},
+		{"broken connection", io.ErrUnexpectedEOF, false},
+		{"server error", errors.New("error response from telegram for method sendMessage, 502 Bad Gateway"), false},
+		// Retrying gave up while waiting to repeat a refused message
+		{"refused, then interrupted", errors.Join(&bot.TooManyRequestsError{RetryAfter: 5}, context.Canceled), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.err
+			if err != nil {
+				err = fmt.Errorf("send message: %w", err) // as our client wraps it
+			}
+			if got := Refused(err); got != tt.want {
+				t.Errorf("Refused(%v) = %v, want %v", err, got, tt.want)
+			}
+		})
+	}
+}

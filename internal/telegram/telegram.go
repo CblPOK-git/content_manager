@@ -17,7 +17,9 @@ type Client struct {
 }
 
 func New(ctx context.Context, token string, chatID int64) (*Client, error) {
-	b, err := bot.New(token, bot.WithSkipGetMe())
+	// updates nobody waits for are dropped; the library's default logs them in full
+	ignore := func(context.Context, *bot.Bot, *models.Update) {}
+	b, err := bot.New(token, bot.WithSkipGetMe(), bot.WithDefaultHandler(ignore))
 	if err != nil {
 		return nil, fmt.Errorf("create bot: %w", err)
 	}

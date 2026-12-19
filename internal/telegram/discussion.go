@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -17,26 +18,28 @@ func discussionCopy(m *models.Message, commentsGroupID int64, channelMsgID int) 
 	return 0, false
 }
 
-func WaitDiscussionCopy(ctx context.Context, token string, discussionGroupID int64, channelMsgID int) (int, error) {
+const copyTimeout = time.Minute
+
+// WaitDiscussionCopy waits for the group's copy of a channel post and returns
+// its id. The client's chat must be the discussion group.
+func (c *Client) WaitDiscussionCopy(ctx context.Context, channelMsgID int) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, copyTimeout)
+	defer cancel() // also stops the polling
+
 	found := make(chan int, 1)
-	h := func(ctx context.Context, b *bot.Bot, update *models.Update) {
-		if update.Message == nil {
-			return // not a message: an edit, a reaction, ...
+	isCopy := func(u *models.Update) bool {
+		if u.Message == nil {
+			return false // not a message: an edit, a reaction, ...
 		}
-		id, ok := discussionCopy(update.Message, discussionGroupID, channelMsgID)
-		if ok {
-			found <- id
-		}
+		_, ok := discussionCopy(u.Message, c.chatID, channelMsgID)
+		return ok
 	}
+	handlerID := c.bot.RegisterHandlerMatchFunc(isCopy, func(_ context.Context, _ *bot.Bot, u *models.Update) {
+		found <- u.Message.ID
+	})
+	defer c.bot.UnregisterHandler(handlerID)
 
-	b, err := bot.New(token, bot.WithDefaultHandler(h))
-	if err != nil {
-		return 0, fmt.Errorf("create bot: %w", err)
-	}
-
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go b.Start(ctx)
+	go c.bot.Start(ctx)
 
 	select {
 	case id := <-found:
@@ -44,5 +47,4 @@ func WaitDiscussionCopy(ctx context.Context, token string, discussionGroupID int
 	case <-ctx.Done():
 		return 0, fmt.Errorf("wait for the copy of post %d: %w", channelMsgID, ctx.Err())
 	}
-
 }

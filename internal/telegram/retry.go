@@ -24,6 +24,26 @@ func retryDelay(err error) (time.Duration, bool) {
 	return 0, false
 }
 
+// Refused reports whether Telegram surely rejected the request, so the message
+// is not in the chat. Any other error (a timeout, a broken connection) leaves
+// that unknown.
+func Refused(err error) bool {
+	for _, target := range []error{
+		bot.ErrorForbidden,
+		bot.ErrorBadRequest,
+		bot.ErrorUnauthorized,
+		bot.ErrorNotFound,
+		bot.ErrorConflict,
+	} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	var tooMany *bot.TooManyRequestsError
+	var migrate *bot.MigrateError
+	return errors.As(err, &tooMany) || errors.As(err, &migrate)
+}
+
 type sender interface {
 	Send(ctx context.Context, m render.Message) (int, error)
 }

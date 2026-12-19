@@ -12,6 +12,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// Statuses of posts and comments, the same as in the CHECK of the tables.
+const (
+	StatusSending = "sending"
+	StatusSent    = "sent"
+	StatusFailed  = "failed"  // Telegram refused it: surely not in the chat
+	StatusUnknown = "unknown" // interrupted: in the chat or not, a human checks
+)
+
 type Storage struct {
 	pool *pgxpool.Pool
 	q    *db.Queries
@@ -227,4 +235,27 @@ func (s *Storage) CommentsOfPost(ctx context.Context, postID, chatID int64) (map
 		res[r.SourceCommentID] = CommentState{Status: r.Status, MessageID: int(r.MessageID.Int64)}
 	}
 	return res, nil
+}
+
+func (s *Storage) UnfinishedPost(ctx context.Context, chatID int64) (postID int64, messageID int, ok bool, err error) {
+	row, err := s.q.UnfinishedPost(ctx, chatID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, 0, false, nil
+		}
+		return 0, 0, false, fmt.Errorf("unfinished post: %w", err)
+	}
+
+	return row.SourcePostID, int(row.MessageID.Int64), true, nil
+}
+
+func (s *Storage) SetCommentsFinished(ctx context.Context, postID, chatID int64) error {
+	n, err := s.q.SetCommentsFinished(ctx, db.SetCommentsFinishedParams{SourcePostID: postID, ChatID: chatID})
+	if err != nil {
+		return fmt.Errorf("set comments finished: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("set comments finished: no sent post %d in chat %d", postID, chatID)
+	}
+	return nil
 }

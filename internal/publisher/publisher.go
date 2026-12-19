@@ -8,6 +8,7 @@ import (
 
 	"github.com/cblpok-git/content_manager/internal/content"
 	"github.com/cblpok-git/content_manager/internal/render"
+	"github.com/cblpok-git/content_manager/internal/telegram"
 )
 
 type Store interface {
@@ -21,7 +22,8 @@ type Sender interface {
 	Send(ctx context.Context, m render.Message) (int, error)
 }
 
-type Publisher struct {
+// Poster publishes posts to the channel.
+type Poster struct {
 	store  Store
 	sender Sender
 	chatID int64
@@ -29,12 +31,12 @@ type Publisher struct {
 	loc    *time.Location
 }
 
-func New(s Store, sender Sender, chatID int64, root string, loc *time.Location) *Publisher {
-	return &Publisher{store: s, sender: sender, chatID: chatID, root: root, loc: loc}
+func NewPoster(s Store, sender Sender, chatID int64, root string, loc *time.Location) *Poster {
+	return &Poster{store: s, sender: sender, chatID: chatID, root: root, loc: loc}
 }
 
 // PublishNext publishes the next post; ok is false when there is nothing to publish now.
-func (publ *Publisher) PublishNext(ctx context.Context, posts []content.Post) (postID int64, ok bool, err error) {
+func (publ *Poster) PublishNext(ctx context.Context, posts []content.Post) (postID int64, ok bool, err error) {
 	taken, err := publ.store.TakenPostIDs(ctx, publ.chatID)
 	if err != nil {
 		return 0, false, fmt.Errorf("call taken post IDs: %w", err)
@@ -64,7 +66,13 @@ func (publ *Publisher) PublishNext(ctx context.Context, posts []content.Post) (p
 
 	msgID, err := publ.sender.Send(ctx, plan)
 	if err != nil {
-		return fail(fmt.Errorf("send message %d: %w", postID, err))
+		err = fmt.Errorf("send post %d: %w", postID, err)
+		// Without a clear refusal the post may be in the channel: it stays in
+		// sending, and the next run marks it unknown for a human to check.
+		if !telegram.Refused(err) {
+			return postID, true, err
+		}
+		return fail(err)
 	}
 	err = publ.store.MarkSent(ctx, postID, publ.chatID, msgID)
 	if err != nil {

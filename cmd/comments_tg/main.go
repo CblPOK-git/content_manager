@@ -16,6 +16,7 @@ import (
 	"github.com/cblpok-git/content_manager/internal/config"
 	"github.com/cblpok-git/content_manager/internal/content"
 	"github.com/cblpok-git/content_manager/internal/dotenv"
+	"github.com/cblpok-git/content_manager/internal/publisher"
 	"github.com/cblpok-git/content_manager/internal/render"
 	"github.com/cblpok-git/content_manager/internal/telegram"
 )
@@ -64,7 +65,7 @@ func run(logger *slog.Logger) error {
 	sendCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	publisher, err := telegram.New(sendCtx, conf.TelegramPublisherToken, conf.TelegramChannelID)
+	poster, err := telegram.New(sendCtx, conf.TelegramPublisherToken, conf.TelegramChannelID)
 	if err != nil {
 		return fmt.Errorf("create publisher client: %w", err)
 	}
@@ -110,30 +111,32 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("time load location: %w", err)
 	}
 
+	// render the comments before the post goes out: a broken one stops it all
+	msgs, err := render.PrepareComments(conf.ContentRoot, toSend, groups, loc)
+	if err != nil {
+		return fmt.Errorf("render comments: %w", err)
+	}
+
 	plan, err := render.PreparePost(conf.ContentRoot, p, loc)
 	if err != nil {
 		return fmt.Errorf("prepare render: %w", err)
 	}
-	postMsgID, err := publisher.Send(sendCtx, plan)
+	postMsgID, err := poster.Send(sendCtx, plan)
 	if err != nil {
 		return fmt.Errorf("send message: %w", err)
 	}
 	logger.Info("post sent", "post_id", p.ID, "kind", plan.Kind, "msg_id", postMsgID)
 
-	discussionMsgID, err := telegram.WaitDiscussionCopy(sendCtx, conf.TelegramCommenterToken, conf.TelegramCommentsChatID, postMsgID)
+	discussionMsgID, err := commenter.WaitDiscussionCopy(sendCtx, postMsgID)
 	if err != nil {
 		return fmt.Errorf("get discussion msgID: %w", err)
 	}
 
 	tgComments := map[int64]int{}
 
-	for _, c := range toSend {
-		msg, err := render.PrepareComment(conf.ContentRoot, c, groups, loc)
-		if err != nil {
-			return fmt.Errorf("render comment: %w", err)
-		}
-
-		msg.ReplyTo = replyTarget(c, tgComments, discussionMsgID)
+	for i, c := range toSend {
+		msg := msgs[i]
+		msg.ReplyTo = publisher.ReplyTarget(c, tgComments, discussionMsgID)
 
 		replyMsgID, err := replyWithTimeout(ctx, retrying, msg)
 		if err != nil {
@@ -148,20 +151,4 @@ func run(logger *slog.Logger) error {
 	}
 
 	return nil
-}
-
-// replyTarget picks the Telegram message a comment answers: the comment it
-// replies to, else the top of its thread, else the post itself.
-func replyTarget(c content.Comment, sent map[int64]int, postCopy int) int {
-	if c.ReplyTo != nil {
-		if id, ok := sent[*c.ReplyTo]; ok {
-			return id
-		}
-	}
-	if c.Thread != nil {
-		if id, ok := sent[*c.Thread]; ok {
-			return id
-		}
-	}
-	return postCopy
 }

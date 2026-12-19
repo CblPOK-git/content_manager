@@ -41,7 +41,7 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cli, err := telegram.New(ctx, conf.TelegramPublisherToken, conf.TelegramChannelID)
+	cliPoster, err := telegram.New(ctx, conf.TelegramPublisherToken, conf.TelegramChannelID)
 	if err != nil {
 		return fmt.Errorf("create tg client: %w", err)
 	}
@@ -52,12 +52,22 @@ func run(logger *slog.Logger) error {
 	}
 	defer s.Close()
 
-	sendCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
+	cliCommenter, err := telegram.New(ctx, conf.TelegramCommenterToken, conf.TelegramCommentsChatID)
+	if err != nil {
+		return fmt.Errorf("create commenter client: %w", err)
+	}
 
 	posts, err := content.LoadPosts(conf.ContentRoot)
 	if err != nil {
 		return fmt.Errorf("load content: %w", err)
+	}
+	groups, err := content.LoadGroups(conf.ContentRoot)
+	if err != nil {
+		return fmt.Errorf("load groups: %w", err)
+	}
+	comments, err := content.LoadComments(conf.ContentRoot)
+	if err != nil {
+		return fmt.Errorf("load comments: %w", err)
 	}
 
 	loc, err := time.LoadLocation("Europe/Moscow")
@@ -65,25 +75,15 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("time load location: %w", err)
 	}
 
-	sender := telegram.NewRetrying(cli, 3, logger)
+	poster := publisher.NewPoster(s, telegram.NewRetrying(cliPoster, 3, logger), conf.TelegramChannelID, conf.ContentRoot, loc)
+	commenter := publisher.NewCommenter(s, cliCommenter, telegram.NewRetrying(cliCommenter, 3, logger), publisher.CommenterConfig{
+		PostsChatID:    conf.TelegramChannelID,
+		CommentsChatID: conf.TelegramCommentsChatID,
+		Root:           conf.ContentRoot,
+		Groups:         groups,
+		Loc:            loc,
+		Pause:          5 * time.Second,
+	})
 
-	publ := publisher.New(s, sender, conf.TelegramChannelID, conf.ContentRoot, loc)
-	n, err := s.MarkInterrupted(sendCtx, conf.TelegramChannelID)
-	if err != nil {
-		return fmt.Errorf("mark interrupted as failed: %w", err)
-	}
-	if n != 0 {
-		logger.Warn("posts interrupted while sending, check the channel", "count", n)
-	}
-	postID, ok, err := publ.PublishNext(sendCtx, posts)
-	switch {
-	case err != nil:
-		logger.Error("publish failed", "post_id", postID, "err", err)
-	case !ok:
-		logger.Info("nothing to publish")
-	default:
-		logger.Info("post published", "post_id", postID)
-	}
-
-	return nil
+	return publisher.NewRunner(s, poster, commenter, logger).RunOnce(ctx, posts, comments)
 }

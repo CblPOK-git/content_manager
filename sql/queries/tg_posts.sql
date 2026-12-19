@@ -26,3 +26,13 @@ SET discussion_msg_id = sqlc.arg(discussion_msg_id) WHERE source_post_id = sqlc.
 
 -- name: DiscussionCopy :one
 SELECT discussion_msg_id FROM tg_posts WHERE source_post_id = sqlc.arg(source_post_id) AND chat_id = sqlc.arg(chat_id);
+
+-- name: SetCommentsFinished :execrows
+UPDATE tg_posts
+SET comments_finished = true WHERE source_post_id = sqlc.arg(source_post_id) AND chat_id = sqlc.arg(chat_id) AND status = 'sent';
+
+-- name: UnfinishedPost :one
+SELECT source_post_id, message_id FROM tg_posts
+WHERE chat_id = sqlc.arg(chat_id) AND status = 'sent' AND NOT comments_finished
+ORDER BY sent_at
+LIMIT 1;

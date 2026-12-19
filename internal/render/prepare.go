@@ -27,8 +27,8 @@ func PreparePost(root string, p content.Post, loc *time.Location) (Message, erro
 	return plan, nil
 }
 
-// PrepareComment checks the comment files and renders the message.
-func PrepareComment(root string, c content.Comment, groups map[int64]content.Group, loc *time.Location) (Message, error) {
+// prepareComment checks the comment files and renders the message.
+func prepareComment(root string, c content.Comment, groups map[int64]content.Group, loc *time.Location) (Message, error) {
 	missing := content.MissingCommentFiles(root, c)
 	if missing != nil {
 		return Message{}, fmt.Errorf("comment %d: missing files: %v", c.ID, missing)
@@ -40,4 +40,18 @@ func PrepareComment(root string, c content.Comment, groups map[int64]content.Gro
 	}
 
 	return plan, nil
+}
+
+// PrepareComments checks the files of every comment and renders them, in the
+// same order. One bad comment fails them all.
+func PrepareComments(root string, cs []content.Comment, groups map[int64]content.Group, loc *time.Location) ([]Message, error) {
+	var res []Message
+	for _, c := range cs {
+		m, err := prepareComment(root, c, groups, loc)
+		if err != nil {
+			return nil, err
+		}
+		res = append(res, m)
+	}
+	return res, nil
 }

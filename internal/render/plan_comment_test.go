@@ -192,15 +192,15 @@ func TestPrepareComment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m, err := PrepareComment(root, commentWith("привет", content.Attachment{Type: "photo", File: "photo_0.jpg"}), nil, time.UTC)
+	m, err := prepareComment(root, commentWith("привет", content.Attachment{Type: "photo", File: "photo_0.jpg"}), nil, time.UTC)
 	if err != nil {
-		t.Fatalf("PrepareComment: %v", err)
+		t.Fatalf("prepareComment: %v", err)
 	}
 	if m.Kind != KindRich || len(m.Files) != 1 {
 		t.Errorf("message = %+v, want one photo", m)
 	}
 
-	_, err = PrepareComment(root, commentWith("привет", content.Attachment{Type: "photo", File: "nope.jpg"}), nil, time.UTC)
+	_, err = prepareComment(root, commentWith("привет", content.Attachment{Type: "photo", File: "nope.jpg"}), nil, time.UTC)
 	if err == nil {
 		t.Fatal("want error for a missing file")
 	}

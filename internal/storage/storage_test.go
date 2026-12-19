@@ -442,3 +442,84 @@ func TestCommentsOfPost(t *testing.T) {
 		t.Errorf("other chat: got %v, %v; want none", other, err)
 	}
 }
+
+// sendPost puts a post into the sent state.
+func sendPost(t *testing.T, s *Storage, postID, chatID int64, messageID int) {
+	t.Helper()
+	ctx := context.Background()
+	if err := s.StartPost(ctx, postID, chatID); err != nil {
+		t.Fatalf("StartPost %d: %v", postID, err)
+	}
+	if err := s.MarkSent(ctx, postID, chatID, messageID); err != nil {
+		t.Fatalf("MarkSent %d: %v", postID, err)
+	}
+}
+
+func TestUnfinishedPost(t *testing.T) {
+	s, chat := newTestStorage(t)
+	ctx := context.Background()
+
+	check := func(when string, wantID int64, wantMsg int, wantOK bool) {
+		t.Helper()
+		id, msg, ok, err := s.UnfinishedPost(ctx, chat)
+		if err != nil {
+			t.Fatalf("%s: UnfinishedPost: %v", when, err)
+		}
+		if id != wantID || msg != wantMsg || ok != wantOK {
+			t.Errorf("%s: UnfinishedPost = %d, %d, %v; want %d, %d, %v", when, id, msg, ok, wantID, wantMsg, wantOK)
+		}
+	}
+	finish := func(postID int64) {
+		t.Helper()
+		if err := s.SetCommentsFinished(ctx, postID, chat); err != nil {
+			t.Fatalf("SetCommentsFinished %d: %v", postID, err)
+		}
+	}
+
+	check("no posts", 0, 0, false)
+
+	// posts that are not in the channel have nothing to finish
+	if err := s.StartPost(ctx, 1, chat); err != nil {
+		t.Fatalf("StartPost: %v", err)
+	}
+	check("sending", 0, 0, false)
+	if err := s.MarkFailed(ctx, 1, chat, errors.New("refused")); err != nil {
+		t.Fatalf("MarkFailed: %v", err)
+	}
+	check("failed", 0, 0, false)
+
+	// the one sent first goes first, whatever the ids
+	sendPost(t, s, 30, chat, 101)
+	sendPost(t, s, 20, chat, 102)
+	check("two unfinished", 30, 101, true)
+	finish(30)
+	check("first finished", 20, 102, true)
+	finish(20)
+	check("all finished", 0, 0, false)
+}
+
+func TestSetCommentsFinished(t *testing.T) {
+	s, chat := newTestStorage(t)
+	ctx := context.Background()
+
+	if err := s.SetCommentsFinished(ctx, 1, chat); err == nil {
+		t.Error("post never started: want error")
+	}
+	if err := s.StartPost(ctx, 1, chat); err != nil {
+		t.Fatalf("StartPost: %v", err)
+	}
+	if err := s.SetCommentsFinished(ctx, 1, chat); err == nil {
+		t.Error("post in sending state: want error")
+	}
+	if err := s.MarkSent(ctx, 1, chat, 42); err != nil {
+		t.Fatalf("MarkSent: %v", err)
+	}
+	for range 2 { // the second time changes nothing and is not an error
+		if err := s.SetCommentsFinished(ctx, 1, chat); err != nil {
+			t.Errorf("SetCommentsFinished: %v", err)
+		}
+	}
+	if r := readRow(t, s, 1, chat); r.status != "sent" || r.messageID == nil || *r.messageID != 42 {
+		t.Errorf("row = %+v, want still sent with message id 42", r)
+	}
+}

@@ -81,6 +81,24 @@ func (q *Queries) MessageSent(ctx context.Context, arg MessageSentParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const setCommentsFinished = `-- name: SetCommentsFinished :execrows
+UPDATE tg_posts
+SET comments_finished = true WHERE source_post_id = $1 AND chat_id = $2 AND status = 'sent'
+`
+
+type SetCommentsFinishedParams struct {
+	SourcePostID int64
+	ChatID       int64
+}
+
+func (q *Queries) SetCommentsFinished(ctx context.Context, arg SetCommentsFinishedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setCommentsFinished, arg.SourcePostID, arg.ChatID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setDiscussionCopy = `-- name: SetDiscussionCopy :execrows
 UPDATE tg_posts
 SET discussion_msg_id = $1 WHERE source_post_id = $2 AND chat_id = $3 AND status = 'sent'
@@ -136,4 +154,23 @@ func (q *Queries) TouchedPostIDs(ctx context.Context, chatID int64) ([]int64, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const unfinishedPost = `-- name: UnfinishedPost :one
+SELECT source_post_id, message_id FROM tg_posts
+WHERE chat_id = $1 AND status = 'sent' AND NOT comments_finished
+ORDER BY sent_at
+LIMIT 1
+`
+
+type UnfinishedPostRow struct {
+	SourcePostID int64
+	MessageID    pgtype.Int8
+}
+
+func (q *Queries) UnfinishedPost(ctx context.Context, chatID int64) (UnfinishedPostRow, error) {
+	row := q.db.QueryRow(ctx, unfinishedPost, chatID)
+	var i UnfinishedPostRow
+	err := row.Scan(&i.SourcePostID, &i.MessageID)
+	return i, err
 }
