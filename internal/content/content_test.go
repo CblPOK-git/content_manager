@@ -1,6 +1,7 @@
 package content
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -15,11 +16,12 @@ import (
 //	    mini_app без файла; проблемное видео
 const testRoot = "testdata/export"
 
-func TestLoadPosts(t *testing.T) {
-	posts, err := LoadPosts(testRoot)
+func TestLoadManifest(t *testing.T) {
+	manifest, err := loadManifest(testRoot)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	posts := manifest.Posts
 	if len(posts) != 5 {
 		t.Fatalf("got %d posts, want 5", len(posts))
 	}
@@ -103,30 +105,39 @@ func attachmentTypes(as []Attachment) []string {
 	return types
 }
 
-func TestLoadPostsMissingManifest(t *testing.T) {
-	if _, err := LoadPosts(t.TempDir()); err == nil {
+func TestLoadManifestNoOwner(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "manifest.json"), `{"posts": []}`)
+	if _, err := loadManifest(root); err == nil {
+		t.Error("a manifest without owner: want error")
+	}
+}
+
+func TestLoadManifestMissing(t *testing.T) {
+	if _, err := loadManifest(t.TempDir()); err == nil {
 		t.Fatal("expected error, got nil")
 	}
 }
 
 func TestReadTexts(t *testing.T) {
-	posts, err := LoadPosts(testRoot)
+	manifest, err := loadManifest(testRoot)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
+	posts := manifest.Posts
 
 	// the fixture files end with "\n": edges are trimmed, they are not part of the text
 	tests := []struct {
 		name       string
 		post       Post
 		wantPost   string
-		wantRepost string
+		wantRepost []string
 	}{
-		{"own text only", posts[0], "Первый пост", ""},
-		{"event without text", posts[1], "", ""},
-		{"repost with both texts", posts[2], "Свой текст репоста", "Текст оригинала"},
-		{"text with poll", posts[3], "Кошки или собаки?", ""},
-		{"no post dir at all", posts[4], "", ""},
+		{"own text only", posts[0], "Первый пост", nil},
+		{"event without text", posts[1], "", nil},
+		{"repost with both texts", posts[2], "Свой текст репоста", []string{"Текст оригинала"}},
+		{"text with poll", posts[3], "Кошки или собаки?", nil},
+		{"no post dir at all", posts[4], "", []string{""}},
 	}
 
 	for _, tt := range tests {
@@ -138,7 +149,7 @@ func TestReadTexts(t *testing.T) {
 			if gotPost != tt.wantPost {
 				t.Errorf("post text = %q, want %q", gotPost, tt.wantPost)
 			}
-			if gotRepost != tt.wantRepost {
+			if !slices.Equal(gotRepost, tt.wantRepost) {
 				t.Errorf("repost text = %q, want %q", gotRepost, tt.wantRepost)
 			}
 		})
@@ -150,10 +161,11 @@ func articlePost(file string) Post {
 }
 
 func TestMissingPostFiles(t *testing.T) {
-	posts, err := LoadPosts(testRoot)
+	manifest, err := loadManifest(testRoot)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
+	posts := manifest.Posts
 
 	tests := []struct {
 		name string

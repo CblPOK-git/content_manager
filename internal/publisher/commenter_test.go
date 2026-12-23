@@ -12,8 +12,6 @@ import (
 
 	"github.com/cblpok-git/content_manager/internal/content"
 	"github.com/cblpok-git/content_manager/internal/render"
-	"github.com/cblpok-git/content_manager/internal/storage"
-	"github.com/go-telegram/bot"
 )
 
 const (
@@ -29,7 +27,7 @@ const (
 type fakeCommentStore struct {
 	copyID      int // 0: not caught yet
 	finished    bool
-	comments    map[int64]storage.CommentState
+	comments    map[int64]CommentState
 	markSentErr error
 	setCopyErr  error
 }
@@ -64,7 +62,7 @@ func (s *fakeCommentStore) SetCommentsFinished(ctx context.Context, postID, chat
 	return nil
 }
 
-func (s *fakeCommentStore) CommentsOfPost(ctx context.Context, postID, chatID int64) (map[int64]storage.CommentState, error) {
+func (s *fakeCommentStore) CommentsOfPost(ctx context.Context, postID, chatID int64) (map[int64]CommentState, error) {
 	if postID != testPost || chatID != testGroup {
 		return nil, nil
 	}
@@ -76,13 +74,13 @@ func (s *fakeCommentStore) StartComment(ctx context.Context, commentID, postID, 
 		return errors.New("wrong post or chat")
 	}
 	if st, ok := s.comments[commentID]; ok && st.Status != "failed" {
-		return storage.ErrAlreadyTaken
+		return ErrAlreadyTaken
 	}
-	s.comments[commentID] = storage.CommentState{Status: "sending"}
+	s.comments[commentID] = CommentState{Status: "sending"}
 	return nil
 }
 
-func (s *fakeCommentStore) mark(commentID, chatID int64, st storage.CommentState) error {
+func (s *fakeCommentStore) mark(commentID, chatID int64, st CommentState) error {
 	if chatID != testGroup || s.comments[commentID].Status != "sending" {
 		return errors.New("no comment in sending state")
 	}
@@ -94,11 +92,11 @@ func (s *fakeCommentStore) MarkCommentSent(ctx context.Context, commentID, chatI
 	if s.markSentErr != nil {
 		return s.markSentErr
 	}
-	return s.mark(commentID, chatID, storage.CommentState{Status: "sent", MessageID: messageID})
+	return s.mark(commentID, chatID, CommentState{Status: "sent", MessageID: messageID})
 }
 
 func (s *fakeCommentStore) MarkCommentFailed(ctx context.Context, commentID, chatID int64, reason error) error {
-	return s.mark(commentID, chatID, storage.CommentState{Status: "failed"})
+	return s.mark(commentID, chatID, CommentState{Status: "failed"})
 }
 
 // fakeWaiter knows the copy of one channel post.
@@ -119,7 +117,7 @@ func (w *fakeWaiter) WaitDiscussionCopy(ctx context.Context, channelMsgID int) (
 }
 
 // errRefused is what the client returns when Telegram rejects a message.
-var errRefused = fmt.Errorf("send text: %w, message is too long", bot.ErrorBadRequest)
+var errRefused = fmt.Errorf("send text: %w: message is too long", ErrRefused)
 
 // failingSender returns failErr for the message number failAt, counting from 1.
 type failingSender struct {
@@ -137,7 +135,7 @@ func (s *failingSender) Send(ctx context.Context, m render.Message) (int, error)
 }
 
 func newStore(copyID int) *fakeCommentStore {
-	return &fakeCommentStore{copyID: copyID, comments: map[int64]storage.CommentState{}}
+	return &fakeCommentStore{copyID: copyID, comments: map[int64]CommentState{}}
 }
 
 func newTestCommenter(t *testing.T, s CommentStore, w CopyWaiter, sender Sender) *Commenter {
@@ -145,8 +143,7 @@ func newTestCommenter(t *testing.T, s CommentStore, w CopyWaiter, sender Sender)
 	return NewCommenter(s, w, sender, CommenterConfig{
 		PostsChatID:    testChannel,
 		CommentsChatID: testGroup,
-		Root:           t.TempDir(),
-		Loc:            time.UTC,
+		Render:         render.NewRenderer(&content.Export{Root: t.TempDir()}, time.UTC),
 	})
 }
 
@@ -171,7 +168,7 @@ func replies(ms []render.Message) []int {
 
 func TestCommentsToPublish(t *testing.T) {
 	cs := testComments()
-	toSend, sent, err := CommentsToPublish(cs, map[int64]storage.CommentState{
+	toSend, sent, err := CommentsToPublish(cs, map[int64]CommentState{
 		1: {Status: "sent", MessageID: 11},
 		3: {Status: "failed"},
 	})
@@ -195,7 +192,7 @@ func TestCommentsToPublish(t *testing.T) {
 	}
 
 	for _, status := range []string{"unknown", "sending"} {
-		_, _, err := CommentsToPublish(cs, map[int64]storage.CommentState{3: {Status: status}})
+		_, _, err := CommentsToPublish(cs, map[int64]CommentState{3: {Status: status}})
 		var blocking *BlockingCommentError
 		if !errors.As(err, &blocking) || blocking.CommentID != 3 || blocking.Status != status {
 			t.Errorf("%s: err = %v, want BlockingCommentError for comment 3", status, err)
@@ -213,7 +210,7 @@ func TestPublishComments(t *testing.T) {
 		t.Errorf("reply targets %v, want %v", got, want)
 	}
 	for id := int64(1); id <= 4; id++ {
-		if want := (storage.CommentState{Status: "sent", MessageID: 100 + int(id)}); s.comments[id] != want {
+		if want := (CommentState{Status: "sent", MessageID: 100 + int(id)}); s.comments[id] != want {
 			t.Errorf("comment %d = %+v, want %+v", id, s.comments[id], want)
 		}
 	}
@@ -230,7 +227,7 @@ func TestPublishCommentsSendsNothing(t *testing.T) {
 	}{
 		{"no copy", newStore(0), testComments()},
 		{"last comment does not render", newStore(testCopy), missing},
-		{"unknown comment", &fakeCommentStore{copyID: testCopy, comments: map[int64]storage.CommentState{4: {Status: "unknown"}}}, testComments()},
+		{"unknown comment", &fakeCommentStore{copyID: testCopy, comments: map[int64]CommentState{4: {Status: "unknown"}}}, testComments()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

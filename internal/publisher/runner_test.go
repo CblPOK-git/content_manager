@@ -9,7 +9,6 @@ import (
 
 	"github.com/cblpok-git/content_manager/internal/content"
 	"github.com/cblpok-git/content_manager/internal/render"
-	"github.com/cblpok-git/content_manager/internal/storage"
 )
 
 // fakeRunStore looks for the unfinished post in the rows of the other fakes.
@@ -33,7 +32,7 @@ func (s *fakeRunStore) MarkCommentsInterrupted(ctx context.Context, chatID int64
 	var n int64
 	for id, st := range s.comments.comments {
 		if chatID == testGroup && st.Status == "sending" {
-			s.comments.comments[id] = storage.CommentState{Status: "unknown"}
+			s.comments.comments[id] = CommentState{Status: "unknown"}
 			n++
 		}
 	}
@@ -77,7 +76,7 @@ func TestRunOnce(t *testing.T) {
 		name         string
 		posts        []content.Post
 		store        *fakeStore
-		before       map[int64]storage.CommentState
+		before       map[int64]CommentState
 		postErr      error
 		commentErr   error
 		wantErr      bool
@@ -88,13 +87,13 @@ func TestRunOnce(t *testing.T) {
 		{name: "fresh post", posts: posts, store: newFakeStore(), wantPosts: 1, wantComments: 2, wantFinished: true},
 		{name: "unfinished post goes before the next one", posts: posts, store: oldPost(), wantComments: 2, wantFinished: true},
 		{name: "rest of the comments", posts: posts, store: oldPost(),
-			before:       map[int64]storage.CommentState{1: {Status: "sent", MessageID: 901}},
+			before:       map[int64]CommentState{1: {Status: "sent", MessageID: 901}},
 			wantComments: 1, wantFinished: true},
 		{name: "nothing to publish", store: newFakeStore()},
 		{name: "post not sent", posts: posts, store: newFakeStore(), postErr: boom, wantErr: true, wantPosts: 1},
 		{name: "comment not sent", posts: posts, store: newFakeStore(), commentErr: boom, wantErr: true, wantPosts: 1, wantComments: 1},
 		{name: "interrupted comment", posts: posts, store: oldPost(),
-			before:  map[int64]storage.CommentState{1: {Status: "sending"}},
+			before:  map[int64]CommentState{1: {Status: "sending"}},
 			wantErr: true},
 	}
 	for _, tt := range tests {
@@ -106,7 +105,7 @@ func TestRunOnce(t *testing.T) {
 			ps, commentSender := &postSender{err: tt.postErr}, &fakeSender{err: tt.commentErr}
 			r := NewRunner(
 				&fakeRunStore{posts: tt.store, comments: cs},
-				NewPoster(tt.store, ps, testChannel, t.TempDir(), time.UTC),
+				NewPoster(tt.store, ps, testChannel, render.NewRenderer(&content.Export{Root: t.TempDir()}, time.UTC)),
 				newTestCommenter(t, cs, &fakeWaiter{}, commentSender),
 				slog.New(slog.DiscardHandler),
 			)

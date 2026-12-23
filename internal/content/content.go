@@ -1,7 +1,6 @@
 package content
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -67,6 +66,7 @@ type Repost struct {
 	DeletedReason string       `json:"deleted_reason"`
 	Attachments   []Attachment `json:"attachments"`
 	Problems      []Problem    `json:"problems"`
+	Repost        *Repost      `json:"repost"` // the original of the original
 }
 
 type Problem struct {
@@ -74,21 +74,6 @@ type Problem struct {
 	Problem string `json:"problem"`
 	Title   string `json:"title"`
 	Artist  string `json:"artist"`
-}
-
-// LoadPosts reads manifest.json and returns the posts in its order.
-func LoadPosts(root string) ([]Post, error) {
-	data, err := os.ReadFile(filepath.Join(root, "manifest.json"))
-	if err != nil {
-		return nil, fmt.Errorf("read manifest: %w", err)
-	}
-	var file struct {
-		Posts []Post `json:"posts"`
-	}
-	if err := json.Unmarshal(data, &file); err != nil {
-		return nil, fmt.Errorf("unmarshal manifest: %w", err)
-	}
-	return file.Posts, nil
 }
 
 // PickPost finds a post by VK id when id is set, otherwise by index in the manifest.
@@ -118,29 +103,44 @@ func readOptional(fname string) (string, error) {
 	return string(data), nil
 }
 
-func ReadTexts(root string, p Post) (postText, repostText string, err error) {
-	postText, err = readOptional(filepath.Join(root, p.Dir, "text.txt"))
-	if err != nil {
-		return "", "", fmt.Errorf("read post text: %w", err)
+// Originals returns the reposted original, then the original of that, and so on.
+func (p Post) Originals() []Repost {
+	var res []Repost
+	for r := p.Repost; r != nil; r = r.Repost {
+		res = append(res, *r)
 	}
+	return res
+}
 
-	if p.IsRepost {
-		repostText, err = readOptional(filepath.Join(root, p.Dir, "repost.txt"))
-		if err != nil {
-			return "", "", fmt.Errorf("read repost text: %w", err)
-		}
-	}
-
+// ReadTexts reads the text of the post and of each of its originals, in the
+// order of Originals: repost.txt, repost_2.txt... A missing file is an empty text.
+func ReadTexts(root string, p Post) (postText string, repostTexts []string, err error) {
 	// files end with a newline and VK texts often with spaces: trimmed, they
 	// would stack up with the blank line before the stats
-	return strings.TrimSpace(postText), strings.TrimSpace(repostText), nil
+	postText, err = readOptional(filepath.Join(root, p.Dir, "text.txt"))
+	if err != nil {
+		return "", nil, fmt.Errorf("read post text: %w", err)
+	}
+
+	for i := range p.Originals() {
+		name := "repost.txt"
+		if i > 0 {
+			name = fmt.Sprintf("repost_%d.txt", i+1)
+		}
+		text, err := readOptional(filepath.Join(root, p.Dir, name))
+		if err != nil {
+			return "", nil, fmt.Errorf("read repost text: %w", err)
+		}
+		repostTexts = append(repostTexts, strings.TrimSpace(text))
+	}
+	return strings.TrimSpace(postText), repostTexts, nil
 }
 
 // MissingPostFiles returns attachment files listed in the manifest but absent from the post folder
 func MissingPostFiles(root string, p Post) []string {
 	attachments := append([]Attachment{}, p.Attachments...)
-	if p.Repost != nil {
-		attachments = append(attachments, p.Repost.Attachments...)
+	for _, r := range p.Originals() {
+		attachments = append(attachments, r.Attachments...)
 	}
 
 	return missingFiles(filepath.Join(root, p.Dir), attachments)
@@ -183,7 +183,7 @@ func missingArticleImages(dir, file string) []string {
 
 	var missing []string
 	for _, b := range art.Blocks {
-		if b.Kind != article.Image {
+		if b.Kind != article.Image || b.Lost() {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(dir, b.Src)); err != nil {

@@ -7,6 +7,8 @@ import (
 	"os"
 	"reflect"
 	"testing"
+
+	"github.com/cblpok-git/content_manager/internal/publisher"
 )
 
 // newTestStorage connects to the database from DATABASE_URL (the dev one from
@@ -72,7 +74,7 @@ func TestStartPost(t *testing.T) {
 
 	// the same post in the same chat: taken already
 	err := s.StartPost(ctx, 1, chat)
-	if !errors.Is(err, ErrAlreadyTaken) {
+	if !errors.Is(err, publisher.ErrAlreadyTaken) {
 		t.Errorf("second StartPost: err = %v, want ErrAlreadyTaken", err)
 	}
 
@@ -291,7 +293,7 @@ func TestStartComment(t *testing.T) {
 	}
 
 	// being sent right now: taken
-	if err := s.StartComment(ctx, 11, 1, chat); !errors.Is(err, ErrAlreadyTaken) {
+	if err := s.StartComment(ctx, 11, 1, chat); !errors.Is(err, publisher.ErrAlreadyTaken) {
 		t.Errorf("StartComment while sending: err = %v, want ErrAlreadyTaken", err)
 	}
 }
@@ -325,7 +327,7 @@ func TestStartCommentAgain(t *testing.T) {
 		t.Errorf("retried comment = %+v, want sending with the old error cleared", r)
 	}
 	for _, id := range []int64{12, 13} {
-		if err := s.StartComment(ctx, id, 1, chat); !errors.Is(err, ErrAlreadyTaken) {
+		if err := s.StartComment(ctx, id, 1, chat); !errors.Is(err, publisher.ErrAlreadyTaken) {
 			t.Errorf("StartComment %d: err = %v, want ErrAlreadyTaken", id, err)
 		}
 	}
@@ -427,7 +429,7 @@ func TestCommentsOfPost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CommentsOfPost: %v", err)
 	}
-	want := map[int64]CommentState{
+	want := map[int64]publisher.CommentState{
 		11: {Status: "sent", MessageID: 42},
 		12: {Status: "failed"},
 		13: {Status: "sending"},

@@ -3,9 +3,12 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/cblpok-git/content_manager/internal/mp4"
+	"github.com/cblpok-git/content_manager/internal/publisher"
 	"github.com/cblpok-git/content_manager/internal/render"
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -81,6 +84,20 @@ func (c *Client) sendPhoto(ctx context.Context, m render.Message) (int, error) {
 	return msg.ID, nil
 }
 
+// videoInfo reads the frame size, which Telegram does not find out itself for a
+// big video: it shows it square. A header we cannot read is no reason not to
+// send the video, so then the size is just left out. f goes back to its start.
+func videoInfo(f *os.File) (mp4.Info, error) {
+	info, err := mp4.Read(f)
+	if err != nil {
+		info = mp4.Info{}
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return mp4.Info{}, fmt.Errorf("rewind video: %w", err)
+	}
+	return info, nil
+}
+
 func (c *Client) sendVideo(ctx context.Context, m render.Message) (int, error) {
 	file := m.Files[0]
 	f, err := os.Open(file.Path)
@@ -89,9 +106,16 @@ func (c *Client) sendVideo(ctx context.Context, m render.Message) (int, error) {
 	}
 	defer f.Close()
 
+	info, err := videoInfo(f)
+	if err != nil {
+		return 0, err
+	}
 	msg, err := c.bot.SendVideo(ctx, &bot.SendVideoParams{
 		ChatID:          c.chatID,
 		Video:           &models.InputFileUpload{Filename: file.Title, Data: f},
+		Width:           info.Width,
+		Height:          info.Height,
+		Duration:        info.Seconds,
 		Caption:         m.Text,
 		ParseMode:       parseMode(m),
 		ReplyParameters: replyParams(m),
@@ -133,9 +157,16 @@ func (c *Client) sendAnimation(ctx context.Context, m render.Message) (int, erro
 	}
 	defer f.Close()
 
+	info, err := videoInfo(f)
+	if err != nil {
+		return 0, err
+	}
 	msg, err := c.bot.SendAnimation(ctx, &bot.SendAnimationParams{
 		ChatID:          c.chatID,
 		Animation:       &models.InputFileUpload{Filename: filepath.Base(file.Path), Data: f},
+		Width:           info.Width,
+		Height:          info.Height,
+		Duration:        info.Seconds,
 		Caption:         m.Text,
 		ParseMode:       parseMode(m),
 		ReplyParameters: replyParams(m),
@@ -192,7 +223,12 @@ func (c *Client) sendAlbum(ctx context.Context, m render.Message) (int, error) {
 		case render.MediaPhoto:
 			media = append(media, &models.InputMediaPhoto{Media: attach, MediaAttachment: f, Caption: itemCaption, ParseMode: parseMode(m)})
 		case render.MediaVideo:
-			media = append(media, &models.InputMediaVideo{Media: attach, MediaAttachment: f, Caption: itemCaption, ParseMode: parseMode(m)})
+			info, err := videoInfo(f)
+			if err != nil {
+				return 0, err
+			}
+			media = append(media, &models.InputMediaVideo{Media: attach, MediaAttachment: f, Caption: itemCaption, ParseMode: parseMode(m),
+				Width: info.Width, Height: info.Height, Duration: info.Seconds})
 		default:
 			return 0, fmt.Errorf("got wrong type %s in photo+video album", file.Type)
 
@@ -246,7 +282,12 @@ func (c *Client) sendRich(ctx context.Context, m render.Message) (int, error) {
 		case render.MediaPhoto:
 			input = &models.InputMediaPhoto{Media: attach, MediaAttachment: f}
 		case render.MediaVideo:
-			input = &models.InputMediaVideo{Media: attach, MediaAttachment: f}
+			info, err := videoInfo(f)
+			if err != nil {
+				return 0, err
+			}
+			input = &models.InputMediaVideo{Media: attach, MediaAttachment: f,
+				Width: info.Width, Height: info.Height, Duration: info.Seconds}
 		case render.MediaAudio:
 			input = &models.InputMediaAudio{Media: attach, MediaAttachment: f, Title: file.Title, Performer: file.Artist}
 		case render.MediaDocument:
@@ -275,6 +316,8 @@ func (c *Client) sendRich(ctx context.Context, m render.Message) (int, error) {
 	return msg.ID, nil
 }
 
+// Send sends the message and returns its id. The error is publisher.ErrRefused
+// when Telegram surely rejected the message.
 func (c *Client) Send(ctx context.Context, msgPlan render.Message) (int, error) {
 	msgID := 0
 	var err error
@@ -298,8 +341,11 @@ func (c *Client) Send(ctx context.Context, msgPlan render.Message) (int, error) 
 	default:
 		return 0, fmt.Errorf("attachment type is not supported yet")
 	}
+	if refused(err) {
+		return 0, fmt.Errorf("send tg msg: %w: %w", publisher.ErrRefused, err)
+	}
 	if err != nil {
-		return msgID, fmt.Errorf("send tg msg: %w", err)
+		return 0, fmt.Errorf("send tg msg: %w", err)
 	}
 	return msgID, nil
 }

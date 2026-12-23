@@ -8,8 +8,7 @@ import (
 
 	"github.com/cblpok-git/content_manager/internal/content"
 	"github.com/cblpok-git/content_manager/internal/render"
-	"github.com/cblpok-git/content_manager/internal/storage"
-	"github.com/cblpok-git/content_manager/internal/telegram"
+	"github.com/cblpok-git/content_manager/internal/sleep"
 )
 
 type CommentStore interface {
@@ -17,7 +16,7 @@ type CommentStore interface {
 	StartComment(ctx context.Context, commentID, postID, chatID int64) error
 	MarkCommentSent(ctx context.Context, commentID, chatID int64, messageID int) error
 	MarkCommentFailed(ctx context.Context, commentID, chatID int64, reason error) error
-	CommentsOfPost(ctx context.Context, postID, chatID int64) (map[int64]storage.CommentState, error)
+	CommentsOfPost(ctx context.Context, postID, chatID int64) (map[int64]CommentState, error)
 	SetDiscussionCopy(ctx context.Context, postID, chatID int64, messageID int) error
 	SetCommentsFinished(ctx context.Context, postID, chatID int64) error
 }
@@ -40,9 +39,7 @@ type Commenter struct {
 type CommenterConfig struct {
 	PostsChatID    int64 // the channel, where the post is
 	CommentsChatID int64 // the discussion group, where the comments go
-	Root           string
-	Groups         map[int64]content.Group
-	Loc            *time.Location
+	Render         *render.Renderer
 	Pause          time.Duration // between comments
 }
 
@@ -65,13 +62,13 @@ func (e *BlockingCommentError) Error() string {
 
 // CommentsToPublish decides what to do with the comments of a post, given what
 // became of them in the chat before.
-func CommentsToPublish(cs []content.Comment, states map[int64]storage.CommentState) (toSend []content.Comment, sent map[int64]int, err error) {
+func CommentsToPublish(cs []content.Comment, states map[int64]CommentState) (toSend []content.Comment, sent map[int64]int, err error) {
 	sent = make(map[int64]int)
 	for _, c := range cs {
 		switch states[c.ID].Status {
-		case storage.StatusSent:
+		case StatusSent:
 			sent[c.ID] = states[c.ID].MessageID
-		case "", storage.StatusFailed: // no row yet, or surely not in the chat
+		case "", StatusFailed: // no row yet, or surely not in the chat
 			toSend = append(toSend, c)
 		default:
 			return nil, nil, &BlockingCommentError{CommentID: c.ID, Status: states[c.ID].Status}
@@ -108,7 +105,7 @@ func (cm *Commenter) PublishComments(ctx context.Context, cs []content.Comment, 
 		return 0, fmt.Errorf("choose comments: %w", err)
 	}
 
-	msgs, err := render.PrepareComments(cm.cfg.Root, toSend, cm.cfg.Groups, cm.cfg.Loc)
+	msgs, err := cm.cfg.Render.PrepareComments(toSend, postID)
 	if err != nil {
 		return 0, fmt.Errorf("render comments: %w", err)
 	}
@@ -126,7 +123,7 @@ func (cm *Commenter) PublishComments(ctx context.Context, cs []content.Comment, 
 		if err != nil {
 			// Without a clear refusal the comment may be in the chat: it stays
 			// in sending, and the next run marks it unknown for a human to check.
-			if telegram.Refused(err) {
+			if errors.Is(err, ErrRefused) {
 				markErr := cm.store.MarkCommentFailed(ctx, c.ID, cm.cfg.CommentsChatID, err)
 				if markErr != nil {
 					err = errors.Join(err, markErr)
@@ -143,7 +140,7 @@ func (cm *Commenter) PublishComments(ctx context.Context, cs []content.Comment, 
 		commentsAmount++
 
 		if i < len(toSend)-1 {
-			err = telegram.SleepCtx(ctx, cm.cfg.Pause)
+			err = sleep.Ctx(ctx, cm.cfg.Pause)
 			if err != nil {
 				return commentsAmount, fmt.Errorf("sleep between comments: %w", err)
 			}
@@ -172,12 +169,12 @@ func ReplyTarget(c content.Comment, sent map[int64]int, postCopy int) int {
 // group if that is not done yet, sends the missing comments and marks the post
 // finished. It serves both a fresh post and one left by an interrupted run.
 func (cm *Commenter) FinishPost(ctx context.Context, cs []content.Comment, postID int64, postMsgID int) (int, error) {
-	discussionCopyID, exists, err := cm.store.DiscussionCopy(ctx, postID, cm.cfg.PostsChatID)
+	_, exists, err := cm.store.DiscussionCopy(ctx, postID, cm.cfg.PostsChatID)
 	if err != nil {
 		return 0, fmt.Errorf("finish post %d: %w", postID, err)
 	}
 	if !exists {
-		discussionCopyID, err = cm.wait.WaitDiscussionCopy(ctx, postMsgID)
+		discussionCopyID, err := cm.wait.WaitDiscussionCopy(ctx, postMsgID)
 		if err != nil {
 			return 0, fmt.Errorf("finish post %d: %w", postID, err)
 		}

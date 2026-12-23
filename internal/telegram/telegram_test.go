@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -305,6 +306,53 @@ func TestSendReplyAndHTML(t *testing.T) {
 				t.Errorf("reply_parameters = %q, want message 900", v)
 			}
 			check(t, got, true)
+		})
+	}
+}
+
+// Telegram shows a big video square unless it is told the size.
+func TestSendVideoSize(t *testing.T) {
+	box := func(kind, body string) string {
+		return string(binary.BigEndian.AppendUint32(nil, uint32(len(body)+8))) + kind + body
+	}
+	// a track header: 40 bytes we do not need, the matrix, 1280x720 in 16.16
+	matrix := "\x00\x01\x00\x00" + strings.Repeat("\x00", 32)
+	data := box("moov", box("trak", box("tkhd", strings.Repeat("\x00", 40)+matrix+"\x05\x00\x00\x00\x02\xd0\x00\x00")))
+	dir := t.TempDir()
+	video := render.File{Path: writeFile(t, dir, "video_0.mp4", data), Type: render.MediaVideo, ID: "m0", Title: "Video"}
+	photo := render.File{Path: writeFile(t, dir, "photo_0.jpg", "PHOTO"), Type: render.MediaPhoto, ID: "m1"}
+
+	tests := []struct {
+		kind  render.Kind
+		files []render.File
+		field string // where the size goes; empty: fields of their own
+	}{
+		{render.KindVideo, []render.File{video}, ""},
+		{render.KindAnimation, []render.File{video}, ""},
+		{render.KindAlbum, []render.File{video, photo}, "media"},
+		{render.KindRich, []render.File{video}, "rich_message"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.kind.String(), func(t *testing.T) {
+			c, got := newFakeClient(t)
+			if _, err := c.Send(context.Background(), render.Message{Kind: tt.kind, Files: tt.files}); err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if tt.field == "" {
+				if got.form["width"] != "1280" || got.form["height"] != "720" {
+					t.Errorf("size = %q x %q, want 1280 x 720", got.form["width"], got.form["height"])
+				}
+			} else if f := got.form[tt.field]; !strings.Contains(f, `"width":1280,"height":720`) {
+				t.Errorf("%s = %s, want the size in it", tt.field, f)
+			}
+			// the header is read first, yet the whole file must go out
+			whole := false
+			for _, sent := range got.files {
+				whole = whole || sent == data
+			}
+			if !whole {
+				t.Error("the video is not sent from its start")
+			}
 		})
 	}
 }

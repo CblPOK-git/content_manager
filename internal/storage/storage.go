@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/cblpok-git/content_manager/internal/publisher"
 	"github.com/cblpok-git/content_manager/internal/storage/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -12,14 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Statuses of posts and comments, the same as in the CHECK of the tables.
-const (
-	StatusSending = "sending"
-	StatusSent    = "sent"
-	StatusFailed  = "failed"  // Telegram refused it: surely not in the chat
-	StatusUnknown = "unknown" // interrupted: in the chat or not, a human checks
-)
-
+// Storage keeps in Postgres what the publisher has sent.
 type Storage struct {
 	pool *pgxpool.Pool
 	q    *db.Queries
@@ -44,10 +38,7 @@ func (s *Storage) Close() {
 	s.pool.Close()
 }
 
-// ErrAlreadyTaken means the post or comment already has a row in this chat:
-// it is sent, being sent, or it may be in the chat already.
-var ErrAlreadyTaken = errors.New("already taken")
-
+// StartPost takes a post to send, publisher.ErrAlreadyTaken when it has a row.
 func (s *Storage) StartPost(ctx context.Context, postID, chatID int64) error {
 	err := s.q.StartPost(ctx, db.StartPostParams{
 		SourcePostID: postID,
@@ -56,7 +47,7 @@ func (s *Storage) StartPost(ctx context.Context, postID, chatID int64) error {
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return fmt.Errorf("start post %d in chat %d: %w", postID, chatID, ErrAlreadyTaken)
+			return fmt.Errorf("start post %d in chat %d: %w", postID, chatID, publisher.ErrAlreadyTaken)
 		}
 		return fmt.Errorf("start post: %w", err)
 	}
@@ -156,8 +147,8 @@ func (s *Storage) DiscussionCopy(ctx context.Context, postID, chatID int64) (mes
 }
 
 // StartComment takes a comment to send: a new one, or one that failed before,
-// since a failed comment is surely not in the group. ErrAlreadyTaken when the
-// comment is sent, being sent or unknown.
+// since a failed comment is surely not in the group.
+// publisher.ErrAlreadyTaken when the comment is sent, being sent or unknown.
 func (s *Storage) StartComment(ctx context.Context, commentID, postID, chatID int64) error {
 	n, err := s.q.StartComment(ctx, db.StartCommentParams{
 		SourceCommentID: commentID,
@@ -168,7 +159,7 @@ func (s *Storage) StartComment(ctx context.Context, commentID, postID, chatID in
 		return fmt.Errorf("start comment: %w", err)
 	}
 	if n == 0 {
-		return fmt.Errorf("start comment %d in chat %d: %w", commentID, chatID, ErrAlreadyTaken)
+		return fmt.Errorf("start comment %d in chat %d: %w", commentID, chatID, publisher.ErrAlreadyTaken)
 	}
 	return nil
 }
@@ -212,16 +203,9 @@ func (s *Storage) MarkCommentsInterrupted(ctx context.Context, chatID int64) (in
 	return n, nil
 }
 
-// CommentState is what became of a comment in a chat. MessageID is set only
-// for a sent one.
-type CommentState struct {
-	Status    string
-	MessageID int
-}
-
 // CommentsOfPost returns the state of every comment of the post that has a
 // row in the chat, by comment id.
-func (s *Storage) CommentsOfPost(ctx context.Context, postID, chatID int64) (map[int64]CommentState, error) {
+func (s *Storage) CommentsOfPost(ctx context.Context, postID, chatID int64) (map[int64]publisher.CommentState, error) {
 	rows, err := s.q.CommentsOfPost(ctx, db.CommentsOfPostParams{
 		SourcePostID: postID,
 		ChatID:       chatID,
@@ -230,9 +214,9 @@ func (s *Storage) CommentsOfPost(ctx context.Context, postID, chatID int64) (map
 		return nil, fmt.Errorf("comments of post: %w", err)
 	}
 
-	res := make(map[int64]CommentState, len(rows))
+	res := make(map[int64]publisher.CommentState, len(rows))
 	for _, r := range rows {
-		res[r.SourceCommentID] = CommentState{Status: r.Status, MessageID: int(r.MessageID.Int64)}
+		res[r.SourceCommentID] = publisher.CommentState{Status: r.Status, MessageID: int(r.MessageID.Int64)}
 	}
 	return res, nil
 }

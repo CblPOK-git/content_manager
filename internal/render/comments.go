@@ -3,6 +3,7 @@ package render
 import (
 	"fmt"
 	"html"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -112,27 +113,75 @@ func hashtag(name string) string {
 // PlanComment renders a comment with its attachments, ready to be sent. A
 // comment with media is always rich: only there the media can stand between
 // the text and the date, as in VK. In an ordinary message it is on top.
-func PlanComment(root string, c content.Comment, groups map[int64]content.Group, loc *time.Location) (Message, error) {
-	media, textAttachments, articles, err := splitAttachments(c.Attachments, c.Problems)
-	if err != nil {
-		return Message{}, fmt.Errorf("comment %d: %w", c.ID, err)
-	}
-	if len(articles) != 0 {
-		return Message{}, fmt.Errorf("comment %d: unsupported attachment type article", c.ID)
-	}
-	_, files, err := planMedia(root, c.Dir, media)
-	if err != nil {
+// Articles and the posts it links to are markdown, so with them all of it is:
+// rich markdown takes HTML paragraphs as they are.
+func (r *Renderer) PlanComment(c content.Comment, postID int64) (Message, error) {
+	fail := func(err error) (Message, error) {
 		return Message{}, fmt.Errorf("comment %d: %w", c.ID, err)
 	}
 
-	text := commentText(c, textAttachments, groups, loc)
+	links := r.newLinks(postID)
+	media, textAttachments, articles, err := splitAttachments(links.dropQuotedCards(c.Attachments, c.Text), c.Problems)
+	if err != nil {
+		return fail(err)
+	}
+	_, files, err := planMedia(r.export.Root, c.Dir, media)
+	if err != nil {
+		return fail(err)
+	}
+
+	var below block
+	for _, a := range articles {
+		article, err := articleBlock(filepath.Join(r.export.Root, c.Dir), a, "")
+		if err != nil {
+			return fail(err)
+		}
+		below.add(article)
+	}
+	linked, err := links.quote(append([]string{c.Text}, linkURLs(c.Attachments)...), "", linkDepth)
+	if err != nil {
+		return fail(err)
+	}
+	below.add(linked)
+
+	body, stats := commentParts(c, textAttachments, r.export.Groups, r.loc)
+	if below.text != "" {
+		out := block{text: htmlParagraph(body)}
+		out.add(block{text: markdownMedia(files), files: files})
+		out.add(below)
+		out.add(block{text: "---"})
+		out.add(block{text: htmlParagraph(stats)})
+		return Message{Kind: KindRich, Text: hardBreaks(out.text), Files: out.files}, nil
+	}
+
+	text := commentText(c, textAttachments, r.export.Groups, r.loc)
 	if len(files) == 0 && fitsIntoOrdinaryMessage(KindText, text) {
 		return Message{Kind: KindText, Text: text, HTML: true}, nil
 	}
-
-	body, stats := commentParts(c, textAttachments, groups, loc)
 	rich := htmlParagraph(body) + htmlMedia(files) + htmlParagraph(stats)
 	return Message{Kind: KindRich, Text: rich, Files: files, HTML: true}, nil
+}
+
+// markdownMedia is htmlMedia for rich markdown.
+func markdownMedia(files []File) string {
+	links := make([]string, len(files))
+	for i, f := range files {
+		links[i] = mediaLink(f)
+	}
+	if isCollage(files) {
+		return "<tg-collage>\n\n" + strings.Join(links, "\n") + "\n\n</tg-collage>"
+	}
+	return strings.Join(links, "\n\n")
+}
+
+// isCollage reports whether the files can form one: several photos and videos.
+func isCollage(files []File) bool {
+	for _, f := range files {
+		if f.Type != MediaPhoto && f.Type != MediaVideo {
+			return false
+		}
+	}
+	return len(files) > 1
 }
 
 // htmlParagraph makes a rich HTML paragraph, where a line break is <br>.
@@ -147,14 +196,10 @@ func htmlParagraph(text string) string {
 // videos form a collage, like an album; other files cannot be in one.
 func htmlMedia(files []File) string {
 	var b strings.Builder
-	collage := len(files) > 1
 	for _, f := range files {
 		b.WriteString(htmlMediaTag(f))
-		if f.Type != MediaPhoto && f.Type != MediaVideo {
-			collage = false
-		}
 	}
-	if collage {
+	if isCollage(files) {
 		return "<tg-collage>" + b.String() + "</tg-collage>"
 	}
 	return b.String()

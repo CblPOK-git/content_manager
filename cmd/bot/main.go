@@ -15,6 +15,7 @@ import (
 	"github.com/cblpok-git/content_manager/internal/content"
 	"github.com/cblpok-git/content_manager/internal/dotenv"
 	"github.com/cblpok-git/content_manager/internal/publisher"
+	"github.com/cblpok-git/content_manager/internal/render"
 	"github.com/cblpok-git/content_manager/internal/storage"
 	"github.com/cblpok-git/content_manager/internal/telegram"
 )
@@ -57,33 +58,24 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("create commenter client: %w", err)
 	}
 
-	posts, err := content.LoadPosts(conf.ContentRoot)
+	export, err := content.Load(conf.ContentRoot)
 	if err != nil {
-		return fmt.Errorf("load content: %w", err)
-	}
-	groups, err := content.LoadGroups(conf.ContentRoot)
-	if err != nil {
-		return fmt.Errorf("load groups: %w", err)
-	}
-	comments, err := content.LoadComments(conf.ContentRoot)
-	if err != nil {
-		return fmt.Errorf("load comments: %w", err)
+		return fmt.Errorf("load export: %w", err)
 	}
 
 	loc, err := time.LoadLocation("Europe/Moscow")
 	if err != nil {
 		return fmt.Errorf("time load location: %w", err)
 	}
+	renderer := render.NewRenderer(export, loc)
 
-	poster := publisher.NewPoster(s, telegram.NewRetrying(cliPoster, 3, logger), conf.TelegramChannelID, conf.ContentRoot, loc)
+	poster := publisher.NewPoster(s, telegram.NewRetrying(cliPoster, 3, logger), conf.TelegramChannelID, renderer)
 	commenter := publisher.NewCommenter(s, cliCommenter, telegram.NewRetrying(cliCommenter, 3, logger), publisher.CommenterConfig{
 		PostsChatID:    conf.TelegramChannelID,
 		CommentsChatID: conf.TelegramCommentsChatID,
-		Root:           conf.ContentRoot,
-		Groups:         groups,
-		Loc:            loc,
+		Render:         renderer,
 		Pause:          5 * time.Second,
 	})
 
-	return publisher.NewRunner(s, poster, commenter, logger).RunOnce(ctx, posts, comments)
+	return publisher.NewRunner(s, poster, commenter, logger).RunOnce(ctx, export.Posts, export.Comments)
 }

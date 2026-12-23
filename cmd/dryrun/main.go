@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/cblpok-git/content_manager/internal/content"
@@ -24,9 +23,9 @@ func run() error {
 	root := flag.String("content", content.DefaultRoot, "path to the export directory")
 	flag.Parse()
 
-	posts, err := content.LoadPosts(*root)
+	export, err := content.Load(*root)
 	if err != nil {
-		return fmt.Errorf("content load: %w", err)
+		return fmt.Errorf("load export: %w", err)
 	}
 
 	loc, err := time.LoadLocation("Europe/Moscow")
@@ -34,46 +33,38 @@ func run() error {
 		return fmt.Errorf("time load location: %w", err)
 	}
 
-	kinds := map[render.Kind]int{} // posts amount per kind
-	reasons := map[string]int{}    // failures per reason
-	examples := map[string]int64{} // first post id per reason
-	ads := 0
+	renderer := render.NewRenderer(export, loc)
 
-	fail := func(reason string, id int64) {
-		reasons[reason]++
-		if _, ok := examples[reason]; !ok {
-			examples[reason] = id
-		}
-	}
-
-	for _, p := range posts {
+	postKinds, commentKinds := map[render.Kind]int{}, map[render.Kind]int{}
+	ads, failed := 0, 0
+	for _, p := range export.Posts {
 		if p.IsAd {
 			ads++
-			examples["ads"] = p.ID
 			continue
 		}
-		text, repost, err := content.ReadTexts(*root, p)
+		msg, err := renderer.PreparePost(p)
 		if err != nil {
-			fail(err.Error(), p.ID)
-			continue
-		}
-		msg, err := render.PlanPost(*root, p, text, repost, loc)
-		if err != nil {
-			_, reason, found := strings.Cut(err.Error(), ": ")
-			if found {
-				fail(reason, p.ID)
-			} else {
-				fail(err.Error(), p.ID)
-			}
+			failed++
+			fmt.Println(err)
 		} else {
-			kinds[msg.Kind]++
+			postKinds[msg.Kind]++
+		}
+		// one by one, to see every broken comment and not only the first
+		for _, c := range content.ThreadOrder(content.RestoreDeleted(export.Comments[p.ID])) {
+			msgs, err := renderer.PrepareComments([]content.Comment{c}, p.ID)
+			if err != nil {
+				failed++
+				fmt.Printf("post %d: %v\n", p.ID, err)
+				continue
+			}
+			commentKinds[msgs[0].Kind]++
 		}
 	}
-	fmt.Printf("kinds: %+v\n", kinds)
-	fmt.Printf("error reasons: %+v\n", reasons)
-	fmt.Printf("examples: %+v\n", examples)
-	fmt.Printf("ads: %d\n", ads)
-
+	fmt.Printf("posts: %+v, ads skipped: %d\n", postKinds, ads)
+	fmt.Printf("comments: %+v\n", commentKinds)
+	fmt.Printf("failed: %d\n", failed)
+	if failed > 0 {
+		return fmt.Errorf("%d messages cannot be sent", failed)
+	}
 	return nil
-
 }

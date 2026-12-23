@@ -10,8 +10,6 @@ import (
 
 	"github.com/cblpok-git/content_manager/internal/content"
 	"github.com/cblpok-git/content_manager/internal/render"
-	"github.com/cblpok-git/content_manager/internal/storage"
-	"github.com/go-telegram/bot"
 )
 
 // testRoot is the small export used by the content tests: posts 1-5, post 5 is an ad.
@@ -51,7 +49,7 @@ func (s *fakeStore) TakenPostIDs(ctx context.Context, chatID int64) (map[int64]b
 
 func (s *fakeStore) StartPost(ctx context.Context, postID, chatID int64) error {
 	if _, ok := s.rows[postID]; ok {
-		return storage.ErrAlreadyTaken
+		return ErrAlreadyTaken
 	}
 	s.rows[postID] = &fakeRow{status: "sending"}
 	return nil
@@ -95,16 +93,16 @@ func newTestPublisher(t *testing.T, store Store, sender Sender) *Poster {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewPoster(store, sender, -1001, testRoot, loc)
+	return NewPoster(store, sender, -1001, render.NewRenderer(&content.Export{Root: testRoot}, loc))
 }
 
 func testPosts(t *testing.T) []content.Post {
 	t.Helper()
-	posts, err := content.LoadPosts(testRoot)
+	export, err := content.Load(testRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return posts
+	return export.Posts
 }
 
 func TestPublishNextSends(t *testing.T) {
@@ -189,7 +187,7 @@ func TestPublishNextTakenErrorOnlyAds(t *testing.T) {
 
 func TestPublishNextSendError(t *testing.T) {
 	store := newFakeStore()
-	sender := &fakeSender{err: fmt.Errorf("%w, IMAGE_PROCESS_FAILED", bot.ErrorBadRequest)}
+	sender := &fakeSender{err: fmt.Errorf("%w: IMAGE_PROCESS_FAILED", ErrRefused)}
 	pub := newTestPublisher(t, store, sender)
 
 	_, _, err := pub.PublishNext(context.Background(), testPosts(t))

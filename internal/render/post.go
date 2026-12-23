@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -49,129 +48,91 @@ func postStats(p content.Post, loc *time.Location) string {
 
 }
 
-// PlanPost renders a post with its attachments, ready to be sent.
-func PlanPost(root string, p content.Post, postText, repostText string, loc *time.Location) (Message, error) {
-	rawText := postText // rich messages convert VK markup on their own, into markdown links
-	postText = vkmarkup.ToPlain(postText)
-	repostText = vkmarkup.ToPlain(repostText)
-
-	media, lines, articles, err := splitAttachments(p.Attachments, p.Problems)
-	if err != nil {
-		return Message{}, fmt.Errorf("post %d: split post attachments: %w", p.ID, err)
-	}
-
-	caption := postCaption(p, embedTextAttachments(postText, lines), loc)
-
-	kind, files, err := planMedia(root, p.Dir, media)
-	if err != nil {
+// PlanPost renders a post with its attachments, ready to be sent. The posts and
+// photos it links to are quoted under it.
+func (r *Renderer) PlanPost(p content.Post, postText string, repostTexts []string) (Message, error) {
+	fail := func(err error) (Message, error) {
 		return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
 	}
-	if kind == KindVideo && len(postText) == 0 && media[0].Title != "" {
+	dir := filepath.Join(r.export.Root, p.Dir)
+
+	links := r.newLinks(p.ID)
+	media, lines, articles, err := splitAttachments(links.dropQuotedCards(p.Attachments, postText), p.Problems)
+	if err != nil {
+		return fail(err)
+	}
+	kind, files, err := planMedia(r.export.Root, p.Dir, media)
+	if err != nil {
+		return fail(err)
+	}
+
+	sources := append([]string{postText}, repostTexts...)
+	linked, err := links.quote(append(sources, cardURLs(p)...), "", linkDepth)
+	if err != nil {
+		return fail(err)
+	}
+
+	plainText := vkmarkup.ToPlain(postText)
+	caption := postCaption(p, embedTextAttachments(plainText, lines), r.loc)
+	if kind == KindVideo && plainText == "" && media[0].Title != "" {
 		caption = media[0].Title + "\n" + caption
 	}
-
-	if !fitsIntoOrdinaryMessage(kind, caption) {
-		kind = KindRich
-	}
-	if p.Repost != nil || len(articles) > 0 {
-		kind = KindRich
-	}
-	if kind == KindRich {
-		// media links in attachment order, then the escaped caption
-		var b strings.Builder
-		for _, f := range files {
-			fmt.Fprintf(&b, "![](tg://%s?id=%s)\n\n", f.Type, f.ID) // media must be a separate block
-		}
-		escaped := make([]string, len(lines))
-		for i, l := range lines {
-			escaped[i] = vkmarkup.EscapeKeepLinks(l)
-		}
-		body := embedTextAttachments(vkmarkup.ToRich(rawText), escaped)
-		for _, a := range articles {
-			md, articleFiles, err := renderArticle(filepath.Join(root, p.Dir), a)
-			if err != nil {
-				return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
-			}
-			files = append(files, articleFiles...)
-			body = joinBlocks(body, md)
-		}
-		text := body
-		if p.Repost != nil {
-			text = "\n\n---\n\n" + text
-			var repostTextWithDeleted string
-
-			if p.Repost.Deleted {
-				repostTextWithDeleted = "[" + p.Repost.DeletedReason + "]\n"
-			} else {
-				repostTextWithDeleted = repostText + "\n"
-			}
-
-			repostAttachments, repostLines, repostArticles, err := splitAttachments(p.Repost.Attachments, p.Repost.Problems)
-			if err != nil {
-				return Message{}, fmt.Errorf("post %d: split repost attachments: %w", p.ID, err)
-			}
-
-			for _, l := range repostLines {
-				repostTextWithDeleted = repostTextWithDeleted + "\n" + l
-			}
-			// markdown is not parsed inside the quote, so the article goes after it
-			for i := len(repostArticles) - 1; i >= 0; i-- {
-				md, articleFiles, err := renderArticle(filepath.Join(root, p.Dir), repostArticles[i])
-				if err != nil {
-					return Message{}, fmt.Errorf("post %d: repost: %w", p.ID, err)
-				}
-				files = append(files, articleFiles...)
-				text = joinBlocks(md, text)
-			}
-			text = "\n\n" + htmlQuote(repostTextWithDeleted) + "\n\n" + text
-
-			var repostMedia strings.Builder
-			for i, a := range repostAttachments {
-				tgType, err := tgMediaType(a)
-				if err != nil {
-					return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
-				}
-				repostAttachment := mediaFile(root, p.Dir, a, tgType, "m"+strconv.Itoa(100+i))
-				files = append(files, repostAttachment)
-				fmt.Fprintf(&repostMedia, "\n![](tg://%s?id=%s)\n\n", repostAttachment.Type, repostAttachment.ID)
-			}
-			text = repostMedia.String() + text
-
-			var repostFromName string
-			if p.Repost.FromName != nil {
-				repostFromName = *p.Repost.FromName
-			} else {
-				repostFromName = "NULL"
-			}
-			text = "\n\n<blockquote><cite>" + repostFromName + "</cite>repost from</blockquote>\n\n" + text
-			text = "\n\n---\n\n" + text
-		}
-		text = hardBreaks(text) // markdown joins single newlines
-		text = richCaption(p, text, loc)
-		b.WriteString(text)
-		caption = b.String()
+	if p.Repost == nil && len(articles) == 0 && linked.text == "" && kind != KindRich && fitsIntoOrdinaryMessage(kind, caption) {
+		return Message{Kind: kind, Text: caption, Files: files}, nil
 	}
 
-	return Message{Kind: kind, Text: caption, Files: files}, nil
+	// rich: the media, the text, the articles, the repost, the links, the stats
+	var body block
+	escaped := make([]string, len(lines))
+	for i, l := range lines {
+		escaped[i] = vkmarkup.EscapeKeepLinks(l)
+	}
+	body.add(block{text: embedTextAttachments(vkmarkup.ToRich(postText), escaped)})
+	for _, a := range articles {
+		article, err := articleBlock(dir, a, "")
+		if err != nil {
+			return fail(err)
+		}
+		body.add(article)
+	}
+	if p.Repost != nil {
+		repost, err := quoteBlock(dir, *p.Repost, repostTexts, repostHeader, "")
+		if err != nil {
+			return fail(fmt.Errorf("repost: %w", err))
+		}
+		body.add(repost)
+	}
+	body.add(linked)
+	if p.Repost != nil || linked.text != "" {
+		body.add(block{text: "---"})
+	}
+
+	// the stats go under the text even when all there is above them is media
+	var out block
+	for _, f := range files {
+		out.add(block{text: mediaLink(f), files: []File{f}})
+	}
+	out.add(block{text: richCaption(p, hardBreaks(body.text), r.loc), files: body.files})
+	return Message{Kind: KindRich, Text: out.text, Files: out.files}, nil
 }
 
 // mediaIDRe is what Telegram accepts as a rich media id.
 var mediaIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// renderArticle turns an exported article (dir is the post folder) into rich
+// articleBlock turns an exported article (dir is the post folder) into rich
 // markdown: a heading with the title, then paragraphs and images in order.
-// An image id is its file name without the extension: article files are
-// numbered across the post and its original, so the id is unique in the message.
-func renderArticle(dir string, a content.Attachment) (string, []File, error) {
+// An image id is its file name without the extension, unique within the post
+// folder; idPrefix tells the folders apart.
+func articleBlock(dir string, a content.Attachment, idPrefix string) (block, error) {
 	f, err := os.Open(filepath.Join(dir, a.File))
 	if err != nil {
-		return "", nil, fmt.Errorf("open article: %w", err)
+		return block{}, fmt.Errorf("open article: %w", err)
 	}
 	defer f.Close()
 
 	art, err := article.Parse(f)
 	if err != nil {
-		return "", nil, fmt.Errorf("article %s: %w", a.File, err)
+		return block{}, fmt.Errorf("article %s: %w", a.File, err)
 	}
 	title := art.Title // already escaped by the parser
 	if title == "" {
@@ -187,9 +148,13 @@ func renderArticle(dir string, a content.Attachment) (string, []File, error) {
 		case article.Heading:
 			blocks = append(blocks, strings.Repeat("#", b.Level)+" "+b.Text)
 		case article.Image:
-			id := strings.TrimSuffix(b.Src, filepath.Ext(b.Src))
+			if b.Lost() {
+				blocks = append(blocks, strings.TrimSpace(`\[deleted photo\] `+b.Text))
+				continue
+			}
+			id := idPrefix + strings.TrimSuffix(b.Src, filepath.Ext(b.Src))
 			if !mediaIDRe.MatchString(id) {
-				return "", nil, fmt.Errorf("article %s: image %q: bad media id", a.File, b.Src)
+				return block{}, fmt.Errorf("article %s: image %q: bad media id", a.File, b.Src)
 			}
 			files = append(files, File{Path: filepath.Join(dir, b.Src), Type: MediaPhoto, ID: id})
 			link := "![](tg://photo?id=" + id + ")"
@@ -199,7 +164,7 @@ func renderArticle(dir string, a content.Attachment) (string, []File, error) {
 			blocks = append(blocks, link)
 		}
 	}
-	return strings.Join(blocks, "\n\n"), files, nil
+	return block{text: strings.Join(blocks, "\n\n"), files: files}, nil
 }
 
 // joinBlocks joins two markdown parts with a blank line, skipping empty ones.

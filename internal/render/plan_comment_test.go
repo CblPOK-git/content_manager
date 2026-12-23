@@ -10,6 +10,9 @@ import (
 	"github.com/cblpok-git/content_manager/internal/content"
 )
 
+// testPostID is the post the test comments are under.
+const testPostID = 10
+
 func commentWith(text string, atts ...content.Attachment) content.Comment {
 	return content.Comment{ID: 11, From: ptr(17), Text: text, Dir: "comments/000011", Attachments: atts}
 }
@@ -18,6 +21,7 @@ func TestPlanCommentKinds(t *testing.T) {
 	photo0 := content.Attachment{Type: "photo", File: "photo_0.jpg"}
 	photo1 := content.Attachment{Type: "photo", File: "photo_1.jpg"}
 	sticker := content.Attachment{Type: "sticker", File: "sticker_0.png"}
+	graffiti := content.Attachment{Type: "graffiti", File: "graffiti_0.png"}
 	video := content.Attachment{Type: "video", File: "video_0.mp4"}
 	gif := content.Attachment{Type: "doc", File: "doc_0.mp4", Animation: true}
 	pdf := content.Attachment{Type: "doc", File: "doc_1.pdf"}
@@ -33,6 +37,7 @@ func TestPlanCommentKinds(t *testing.T) {
 		{"no media", commentWith("привет"), KindText, 0},
 		{"photo", commentWith("привет", photo0), KindRich, 1},
 		{"sticker", commentWith("", sticker), KindRich, 1},
+		{"graffiti", commentWith("", graffiti), KindRich, 1},
 		{"video", commentWith("", video), KindRich, 1},
 		{"gif", commentWith("", gif), KindRich, 1},
 		{"document", commentWith("", pdf), KindRich, 1},
@@ -45,7 +50,7 @@ func TestPlanCommentKinds(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, err := PlanComment(root, tt.c, nil, time.UTC)
+			m, err := testRenderer(root).PlanComment(tt.c, testPostID)
 			if err != nil {
 				t.Fatalf("PlanComment: %v", err)
 			}
@@ -72,7 +77,7 @@ func TestPlanCommentLines(t *testing.T) {
 	c := commentWith("смотри", content.Attachment{Type: "link", Title: "Q&A", URL: "https://e.com/?a=1&b=2"})
 	c.Problems = []content.Problem{{Type: "video", Problem: "unavailable", Title: "Клип"}}
 
-	m, err := PlanComment("export", c, nil, time.UTC)
+	m, err := testRenderer("export").PlanComment(c, testPostID)
 	if err != nil {
 		t.Fatalf("PlanComment: %v", err)
 	}
@@ -97,7 +102,7 @@ func TestPlanCommentRich(t *testing.T) {
 		content.Attachment{Type: "audio", File: "audio_0.mp3"},
 		content.Attachment{Type: "doc", File: "doc_0.pdf"},
 	)
-	m, err := PlanComment("export", c, nil, time.UTC)
+	m, err := testRenderer("export").PlanComment(c, testPostID)
 	if err != nil {
 		t.Fatalf("PlanComment: %v", err)
 	}
@@ -146,7 +151,7 @@ func TestPlanCommentRichOrder(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, err := PlanComment("export", tt.c, nil, time.UTC)
+			m, err := testRenderer("export").PlanComment(tt.c, testPostID)
 			if err != nil {
 				t.Fatalf("PlanComment: %v", err)
 			}
@@ -164,11 +169,11 @@ func TestPlanCommentErrors(t *testing.T) {
 		want string
 	}{
 		{"unknown attachment", content.Attachment{Type: "hologram"}, "hologram"},
-		{"article is not supported", content.Attachment{Type: "article"}, "article"},
+		{"article file is absent", content.Attachment{Type: "article", File: "article_0.html"}, "article_0.html"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := PlanComment("export", commentWith("", tt.att), nil, time.UTC)
+			_, err := testRenderer("export").PlanComment(commentWith("", tt.att), testPostID)
 			if err == nil {
 				t.Fatal("want error")
 			}
@@ -192,7 +197,7 @@ func TestPrepareComment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m, err := prepareComment(root, commentWith("привет", content.Attachment{Type: "photo", File: "photo_0.jpg"}), nil, time.UTC)
+	m, err := testRenderer(root).prepareComment(commentWith("привет", content.Attachment{Type: "photo", File: "photo_0.jpg"}), testPostID)
 	if err != nil {
 		t.Fatalf("prepareComment: %v", err)
 	}
@@ -200,7 +205,7 @@ func TestPrepareComment(t *testing.T) {
 		t.Errorf("message = %+v, want one photo", m)
 	}
 
-	_, err = prepareComment(root, commentWith("привет", content.Attachment{Type: "photo", File: "nope.jpg"}), nil, time.UTC)
+	_, err = testRenderer(root).prepareComment(commentWith("привет", content.Attachment{Type: "photo", File: "nope.jpg"}), testPostID)
 	if err == nil {
 		t.Fatal("want error for a missing file")
 	}
@@ -209,4 +214,16 @@ func TestPrepareComment(t *testing.T) {
 			t.Errorf("err = %v, want it to name %s", err, want)
 		}
 	}
+}
+
+func TestPlanCommentArticle(t *testing.T) {
+	r := testRenderer(testRoot)
+	c := commentWith("почитай", content.Attachment{Type: "article", File: "article_0.html"})
+	c.Dir = "posts/000005"
+	m, err := r.PlanComment(c, testPostID)
+	if err != nil {
+		t.Fatalf("PlanComment: %v", err)
+	}
+	checkIDs(t, m, 1)
+	checkOrder(t, m.Text, "почитай</p>", "# 📰 Тестовая статья", "Первый абзац", "?id=article_0_img_0)", "<p>1970")
 }

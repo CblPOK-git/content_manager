@@ -10,9 +10,9 @@ import (
 )
 
 func TestLoadComments(t *testing.T) {
-	got, err := LoadComments("testdata/export")
+	got, err := loadComments("testdata/export")
 	if err != nil {
-		t.Fatalf("LoadComments: %v", err)
+		t.Fatalf("loadComments: %v", err)
 	}
 
 	want := map[int64][]Comment{
@@ -50,7 +50,7 @@ func TestLoadComments(t *testing.T) {
 }
 
 func TestLoadCommentsMissingFile(t *testing.T) {
-	if _, err := LoadComments(t.TempDir()); err == nil {
+	if _, err := loadComments(t.TempDir()); err == nil {
 		t.Error("want error when there is no comments.json")
 	}
 }
@@ -60,7 +60,7 @@ func TestLoadCommentsBadJSON(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "comments.json"), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadComments(root); err == nil {
+	if _, err := loadComments(root); err == nil {
 		t.Error("want error for broken JSON")
 	}
 }
@@ -73,7 +73,7 @@ func TestLoadCommentsBrokenThread(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "comments.json"), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := LoadComments(root)
+	_, err := loadComments(root)
 	if err == nil {
 		t.Fatal("want error for a thread that is not among the post's comments")
 	}

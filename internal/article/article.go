@@ -5,6 +5,7 @@ package article
 import (
 	"fmt"
 	"io"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -28,6 +29,11 @@ type Block struct {
 	Level int    // heading level: 2 for <h2>, 3 for <h3>...
 	Text  string // rich markdown: paragraph or heading text, image caption
 	Src   string // image file name, relative to the article
+}
+
+// Lost reports an image that VK did not give to the export: only its mark is there.
+func (b Block) Lost() bool {
+	return strings.HasSuffix(strings.TrimSuffix(b.Src, path.Ext(b.Src)), "_img_missing")
 }
 
 type Article struct {

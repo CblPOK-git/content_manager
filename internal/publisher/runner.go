@@ -9,9 +9,10 @@ import (
 	"github.com/cblpok-git/content_manager/internal/content"
 )
 
-// postTimeout limits sending one post with its retries. Comments have no
+// postTimeout limits sending one post with its retries: 50 MB alone may take
+// half a minute. Comments have no
 // common limit: a post may have hundreds, with a pause after each.
-const postTimeout = time.Minute
+const postTimeout = 3 * time.Minute
 
 // RunStore is what a run asks about the runs before it.
 type RunStore interface {
@@ -34,7 +35,7 @@ func NewRunner(s RunStore, p *Poster, c *Commenter, log *slog.Logger) *Runner {
 
 // RunOnce finishes the post left by an interrupted run or, if there is none,
 // publishes the next one with its comments. comments are by post id, as
-// content.LoadComments returns them. Only one run may work at a time: another
+// content.Export has them. Only one run may work at a time: another
 // one would take its sending rows for interrupted.
 func (r *Runner) RunOnce(ctx context.Context, posts []content.Post, comments map[int64][]content.Comment) error {
 	if err := r.markInterrupted(ctx); err != nil {

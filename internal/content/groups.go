@@ -16,9 +16,9 @@ type Group struct {
 	Deactivated *string `json:"deactivated"` // "banned", "deleted", or nil when active
 }
 
-// LoadGroups reads groups.json and returns the groups by id: negative for
+// loadGroups reads groups.json and returns the groups by id: negative for
 // groups, the commenter number for people.
-func LoadGroups(root string) (map[int64]Group, error) {
+func loadGroups(root string) (map[int64]Group, error) {
 	data, err := os.ReadFile(filepath.Join(root, "groups.json"))
 	if err != nil {
 		return nil, fmt.Errorf("read groups: %w", err)

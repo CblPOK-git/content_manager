@@ -25,8 +25,8 @@ type Comment struct {
 	Problems     []Problem    `json:"problems"`
 }
 
-// LoadComments reads comments.json and returns the comments by post id.
-func LoadComments(root string) (map[int64][]Comment, error) {
+// loadComments reads comments.json and returns the comments by post id.
+func loadComments(root string) (map[int64][]Comment, error) {
 	data, err := os.ReadFile(filepath.Join(root, "comments.json"))
 	if err != nil {
 		return nil, fmt.Errorf("read comments: %w", err)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cblpok-git/content_manager/internal/render"
+	"github.com/cblpok-git/content_manager/internal/sleep"
 	"github.com/go-telegram/bot"
 )
 
@@ -24,10 +25,10 @@ func retryDelay(err error) (time.Duration, bool) {
 	return 0, false
 }
 
-// Refused reports whether Telegram surely rejected the request, so the message
+// refused reports whether Telegram surely rejected the request, so the message
 // is not in the chat. Any other error (a timeout, a broken connection) leaves
 // that unknown.
-func Refused(err error) bool {
+func refused(err error) bool {
 	for _, target := range []error{
 		bot.ErrorForbidden,
 		bot.ErrorBadRequest,
@@ -55,24 +56,12 @@ type Retrying struct {
 	sleep    func(ctx context.Context, d time.Duration) error // replaced in tests
 }
 
-// sleepCtx waits for d, or less when ctx is done first.
-func SleepCtx(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop() // frees the timer when we leave early
-	select {
-	case <-ctx.Done():
-		return ctx.Err() // context.Canceled or context.DeadlineExceeded
-	case <-t.C:
-		return nil // waited the full time
-	}
-}
-
 func NewRetrying(next sender, attempts int, log *slog.Logger) *Retrying {
 	return &Retrying{
 		next:     next,
 		attempts: attempts,
 		log:      log,
-		sleep:    SleepCtx,
+		sleep:    sleep.Ctx,
 	}
 }
 

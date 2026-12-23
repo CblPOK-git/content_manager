@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cblpok-git/content_manager/internal/publisher"
 	"github.com/cblpok-git/content_manager/internal/render"
 	"github.com/go-telegram/bot"
 )
@@ -182,22 +185,6 @@ func TestRetryingCancelledPause(t *testing.T) {
 	}
 }
 
-// The real pause waits, and returns early when the context is done.
-func TestSleepCtx(t *testing.T) {
-	if err := SleepCtx(context.Background(), time.Millisecond); err != nil {
-		t.Errorf("SleepCtx: %v", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	start := time.Now()
-	if err := SleepCtx(ctx, time.Hour); !errors.Is(err, context.Canceled) {
-		t.Errorf("SleepCtx on a cancelled ctx = %v, want context.Canceled", err)
-	}
-	if time.Since(start) > time.Second {
-		t.Error("SleepCtx waited despite the cancelled ctx")
-	}
-}
-
 // Callers outside the package cannot set sleep, so the constructor must.
 func TestNewRetryingSleeps(t *testing.T) {
 	r := NewRetrying(&scriptedSender{}, 3, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -233,8 +220,44 @@ func TestRefused(t *testing.T) {
 			if err != nil {
 				err = fmt.Errorf("send message: %w", err) // as our client wraps it
 			}
-			if got := Refused(err); got != tt.want {
-				t.Errorf("Refused(%v) = %v, want %v", err, got, tt.want)
+			if got := refused(err); got != tt.want {
+				t.Errorf("refused(%v) = %v, want %v", err, got, tt.want)
+			}
+		})
+	}
+}
+
+// The publisher knows a refusal only by its own error.
+func TestSendRefused(t *testing.T) {
+	tests := []struct {
+		name string
+		code int
+		body string
+		want bool
+	}{
+		{"bad request", 400, `{"ok":false,"error_code":400,"description":"Bad Request: message is too long"}`, true},
+		{"server error", 502, `<html>Bad Gateway</html>`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.code)
+				io.WriteString(w, tt.body)
+			}))
+			defer srv.Close()
+			b, err := bot.New("test-token", bot.WithSkipGetMe(), bot.WithServerURL(srv.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := &Client{bot: b, chatID: -100}
+
+			_, err = c.Send(context.Background(), render.Message{Kind: render.KindText, Text: "x"})
+			if err == nil || errors.Is(err, publisher.ErrRefused) != tt.want {
+				t.Fatalf("err = %v, want refused: %v", err, tt.want)
+			}
+			// the retries still see what Telegram said
+			if tt.want && !errors.Is(err, bot.ErrorBadRequest) {
+				t.Errorf("err = %v, want the error of the library in it too", err)
 			}
 		})
 	}
