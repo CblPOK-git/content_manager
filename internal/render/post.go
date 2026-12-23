@@ -22,15 +22,17 @@ func postCaption(p content.Post, text string, loc *time.Location) string {
 	return text + delimiter + postStats(p, loc)
 }
 
+// emptyLine starts a paragraph of rich markdown with an empty line: a lone hard
+// break. Telegram shows a blank line between paragraphs only as a small gap.
+const emptyLine = "\\\n"
+
 // richCaption appends the stats to rich markdown that already has hard breaks.
-// A blank line there is only a paragraph gap, smaller than in a plain caption,
-// so a line with a lone hard break ("\") adds a real empty line.
 func richCaption(p content.Post, text string, loc *time.Location) string {
 	text = strings.TrimRight(text, "\n")
 	if text == "" {
 		return postStats(p, loc)
 	}
-	return text + "\n\n\\\n" + postStats(p, loc)
+	return text + "\n\n" + emptyLine + postStats(p, loc)
 }
 
 // postStats is the bottom line: date, likes, reposts, comments, views.
@@ -141,10 +143,17 @@ func articleBlock(dir string, a content.Attachment, idPrefix string) (block, err
 
 	blocks := []string{"# 📰 " + title}
 	var files []File
-	for _, b := range art.Blocks {
+	for i, b := range art.Blocks {
 		switch b.Kind {
 		case article.Paragraph:
 			blocks = append(blocks, b.Text)
+		case article.ListItem:
+			item := "• " + b.Text
+			if i > 0 && art.Blocks[i-1].Kind == article.ListItem {
+				blocks[len(blocks)-1] += "\n" + item // no gaps inside a list
+				continue
+			}
+			blocks = append(blocks, item)
 		case article.Heading:
 			blocks = append(blocks, strings.Repeat("#", b.Level)+" "+b.Text)
 		case article.Image:
@@ -175,9 +184,10 @@ func joinBlocks(a, b string) string {
 	return a + "\n\n" + b
 }
 
-// hardBreaks turns single newlines into markdown hard line breaks ("\" + newline).
-// Blank lines stay blank: they separate paragraphs and media blocks, and rich
-// messages accept media only as a separate block.
+// hardBreaks turns single newlines into markdown hard line breaks ("\" + newline)
+// and blank lines between paragraphs of text into visible empty lines. Around
+// headings, media and other blocks blank lines stay as they are: those have
+// their own gaps, and rich messages accept media only as a separate block.
 func hardBreaks(s string) string {
 	lines := strings.Split(s, "\n")
 	// VK texts often separate paragraphs with " \n \n": a space-only line must
@@ -186,12 +196,36 @@ func hardBreaks(s string) string {
 	for i := range lines {
 		lines[i] = strings.TrimRight(lines[i], " \t")
 	}
-	for i := 0; i < len(lines)-1; i++ {
-		if lines[i] != "" && lines[i+1] != "" && !isMediaLink(lines[i]) && !isMediaLink(lines[i+1]) {
-			lines[i] += `\`
+	var b strings.Builder
+	last := "" // the last line that is not blank
+	for i, l := range lines {
+		if l != "" {
+			if i > 0 && lines[i-1] == "" && isText(last) && isText(l) {
+				b.WriteString(emptyLine)
+			}
+			last = l
 		}
+		b.WriteString(l)
+		if i == len(lines)-1 {
+			break
+		}
+		if l != "" && lines[i+1] != "" && !isMediaLink(l) && !isMediaLink(lines[i+1]) {
+			b.WriteString(`\`)
+		}
+		b.WriteString("\n")
 	}
-	return strings.Join(lines, "\n")
+	return b.String()
+}
+
+// isText tells a line of a text paragraph from the markup we put around it: a
+// heading, a rule, media or HTML. Text cannot look like them, as it is escaped;
+// only an autolink also starts with "<".
+func isText(line string) bool {
+	if strings.HasPrefix(line, "<http://") || strings.HasPrefix(line, "<https://") {
+		return true
+	}
+	return line != "" && line != "---" && !isMediaLink(line) &&
+		!strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "<")
 }
 
 func isMediaLink(line string) bool {
@@ -201,9 +235,12 @@ func isMediaLink(line string) bool {
 // htmlQuote renders text as a rich message <blockquote>. Markdown is not parsed
 // inside HTML blocks, so line breaks become <br> instead of "\" and the text is
 // HTML-escaped instead of markdown-escaped. The result is a single line, so
-// hardBreaks leaves it alone.
+// hardBreaks leaves it alone. No text, no quote.
 func htmlQuote(text string) string {
 	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
 	text = strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")
 	return "<blockquote>" + text + "</blockquote>"
 }

@@ -395,12 +395,17 @@ func TestHardBreaks(t *testing.T) {
 		{"single line", "a", "a"},
 		{"single newline", "a\nb", "a\\\nb"},
 		{"trailing newline", "a\n", "a\n"},
-		{"blank line stays blank", "a\n\nb", "a\n\nb"},
-		{"lines and paragraph", "a\nb\n\nc\nd", "a\\\nb\n\nc\\\nd"},
+		{"blank line becomes an empty line", "a\n\nb", "a\n\n\\\nb"},
+		{"several blank lines are one", "a\n\n\nb", "a\n\n\n\\\nb"},
+		{"lines and paragraph", "a\nb\n\nc\nd", "a\\\nb\n\n\\\nc\\\nd"},
 		{"media link untouched", "a\n\n![](tg://video?id=m0)\n\nb", "a\n\n![](tg://video?id=m0)\n\nb"},
 		{"no break glued to media link", "a\n![](tg://photo?id=m0)\nb", "a\n![](tg://photo?id=m0)\nb"},
-		{"space-only line is blank", "a \n \nb", "a\n\nb"},
-		{"tab-only line is blank", "a\n\t\nb", "a\n\nb"},
+		{"space-only line is blank", "a \n \nb", "a\n\n\\\nb"},
+		{"tab-only line is blank", "a\n\t\nb", "a\n\n\\\nb"},
+		{"no empty line around a heading", "a\n\n# h\n\nb", "a\n\n# h\n\nb"},
+		{"no empty line around a rule and a quote", "a\n\n---\n\n<blockquote>q</blockquote>\n\nb", "a\n\n---\n\n<blockquote>q</blockquote>\n\nb"},
+		{"autolink is text", "a\n\n<https://e.com>", "a\n\n\\\n<https://e.com>"},
+		{"escaped heading is text", "a\n\n\\# b", "a\n\n\\\n\\# b"},
 		{"trailing spaces trimmed", "a  \nb", "a\\\nb"}, // two spaces are a hard break in markdown too
 		{"leading spaces kept", "a\n  b", "a\\\n  b"},
 	}
@@ -422,6 +427,7 @@ func TestHTMLQuote(t *testing.T) {
 		{"single line", "hello", "<blockquote>hello</blockquote>"},
 		{"newlines become br", "a\nb\n\nc", "<blockquote>a<br>b<br><br>c</blockquote>"},
 		{"trailing newline trimmed", "a\n", "<blockquote>a</blockquote>"},
+		{"no text, no quote", " \n", ""},
 		{"html escaped", `5 < 6 & "x"`, "<blockquote>5 &lt; 6 &amp; &#34;x&#34;</blockquote>"},
 		{"markdown chars kept as is", "snake_case *x*", "<blockquote>snake_case *x*</blockquote>"},
 	}
@@ -469,4 +475,17 @@ func TestArticleLostImage(t *testing.T) {
 		t.Errorf("files = %v, want none", b.files)
 	}
 	checkOrder(t, b.text, "до", `\[deleted photo\]`, "после")
+}
+
+func TestArticleList(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "article_0.html"), `<h1>Статья</h1><p>до</p><ul><li>раз</li><li>два</li></ul><p>после</p>`)
+	b, err := articleBlock(dir, content.Attachment{Type: "article", File: "article_0.html"}, "")
+	if err != nil {
+		t.Fatalf("articleBlock: %v", err)
+	}
+	want := "# 📰 Статья\n\nдо\n\n\\\n• раз\\\n• два\n\n\\\nпосле"
+	if got := hardBreaks(b.text); got != want {
+		t.Errorf("article\n got  %q\n want %q", got, want)
+	}
 }

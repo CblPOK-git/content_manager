@@ -19,6 +19,7 @@ type Kind int
 
 const (
 	Paragraph Kind = iota
+	ListItem
 	Heading
 	Image
 )
@@ -27,7 +28,7 @@ const (
 type Block struct {
 	Kind  Kind
 	Level int    // heading level: 2 for <h2>, 3 for <h3>...
-	Text  string // rich markdown: paragraph or heading text, image caption
+	Text  string // rich markdown: paragraph, list item or heading text, image caption
 	Src   string // image file name, relative to the article
 }
 
@@ -113,8 +114,7 @@ func (p *parser) start(tok html.Token) error {
 	case "p", "blockquote":
 		p.begin(Paragraph)
 	case "li":
-		p.begin(Paragraph)
-		p.buf = "• "
+		p.begin(ListItem)
 	case "br":
 		p.buf += "\n"
 	case "strong", "b", "em", "i":

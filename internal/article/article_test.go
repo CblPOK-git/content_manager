@@ -59,7 +59,7 @@ func TestParse(t *testing.T) {
 		}},
 		{"second h1 is a heading", "<h1>T</h1><h1>Ещё</h1>", "T", []Block{{Kind: Heading, Level: 1, Text: "Ещё"}}},
 		{"numbered paragraph is not a list", "<p>1) Первое</p><p>2. Второе</p>", "", []Block{p(`1\) Первое`), p(`2\. Второе`)}},
-		{"list items", "<ul><li>раз</li><li>два</li></ul>", "", []Block{p("• раз"), p("• два")}},
+		{"list items", "<ul><li>раз</li><li>два</li></ul>", "", []Block{{Kind: ListItem, Text: "раз"}, {Kind: ListItem, Text: "два"}}},
 		{"text outside blocks dropped", "<div>мусор<p>x</p></div>", "", []Block{p("x")}},
 		{"unclosed paragraph", "<p>раз<p>два", "", []Block{p("раз"), p("два")}},
 	}
