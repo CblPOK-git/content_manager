@@ -97,7 +97,7 @@ func (l *links) quotePost(post content.LinkedPost, idPrefix string) (quoted bloc
 			as.FromName = &name
 		}
 	}
-	texts := append([]string{embedTextAttachments(text, tooBig)}, repostTexts...)
+	texts := append([]string{embedTextAttachments(withEvent(post.Post, text), tooBig)}, repostTexts...)
 	quoted, err = quoteBlock(filepath.Join(root, post.Dir), as, texts, linkedHeader, idPrefix)
 	if err != nil {
 		return block{}, nil, err

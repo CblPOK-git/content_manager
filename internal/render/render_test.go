@@ -78,3 +78,25 @@ func TestPreparePostRenderError(t *testing.T) {
 		t.Error("want the render error")
 	}
 }
+
+// A post that VK made by itself says what happened, also when it is quoted.
+func TestPostEvent(t *testing.T) {
+	const want = "Сообщество обновило фотографию на странице"
+	r := testRenderer(testRoot)
+	p := fixturePost(t, 2)
+	msg, err := r.PreparePost(p)
+	if err != nil {
+		t.Fatalf("PreparePost: %v", err)
+	}
+	if !strings.HasPrefix(msg.Text, want+"\n\n") {
+		t.Errorf("text = %q, want it to start with the event", msg.Text)
+	}
+
+	quoted, _, err := r.newLinks(1).quotePost(content.LinkedPost{Post: p}, "")
+	if err != nil {
+		t.Fatalf("quotePost: %v", err)
+	}
+	if !strings.Contains(quoted.text, want) {
+		t.Errorf("quote = %q, want the event in it", quoted.text)
+	}
+}

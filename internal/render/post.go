@@ -50,6 +50,15 @@ func postStats(p content.Post, loc *time.Location) string {
 
 }
 
+// withEvent puts what happened above the text of a post that VK made by itself,
+// such as a new avatar: the export has only the verb, "обновило фотографию".
+func withEvent(p content.Post, text string) string {
+	if p.Event == nil {
+		return text
+	}
+	return joinBlocks("Сообщество "+*p.Event, text)
+}
+
 // PlanPost renders a post with its attachments, ready to be sent. The posts and
 // photos it links to are quoted under it.
 func (r *Renderer) PlanPost(p content.Post, postText string, repostTexts []string) (Message, error) {
@@ -57,6 +66,7 @@ func (r *Renderer) PlanPost(p content.Post, postText string, repostTexts []strin
 		return Message{}, fmt.Errorf("post %d: %w", p.ID, err)
 	}
 	dir := filepath.Join(r.export.Root, p.Dir)
+	postText = withEvent(p, postText)
 
 	links := r.newLinks(p.ID)
 	media, lines, articles, err := splitAttachments(links.dropQuotedCards(p.Attachments, postText), p.Problems)

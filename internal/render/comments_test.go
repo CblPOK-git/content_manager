@@ -35,6 +35,11 @@ func TestCommentText(t *testing.T) {
 			"<b>#комментатор17</b>\n\nпривет" + stamp,
 		},
 		{
+			"the author of the post is marked",
+			content.Comment{From: ptr(17), Text: "привет", Date: date, ByPostAuthor: true},
+			"<b>#комментатор17</b> · автор\n\nпривет" + stamp,
+		},
+		{
 			"person with a name in groups",
 			content.Comment{From: ptr(1234), Text: "привет", Date: date},
 			"<b>#asdf</b>\n\nпривет" + stamp,

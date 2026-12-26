@@ -94,8 +94,9 @@ func TestPlanPost(t *testing.T) {
 			wantFiles: []string{"photo_0.jpg"},
 		},
 		{
-			name:      "fixture 2: photo without text",
+			name:      "fixture 2: photo with an event",
 			post:      posts[1],
+			wantText:  postCaption(posts[1], "Сообщество обновило фотографию на странице", time.UTC),
 			wantKind:  KindPhoto,
 			wantFiles: []string{"photo_0.jpg"},
 		},

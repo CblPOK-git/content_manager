@@ -18,8 +18,8 @@ import (
 // rich HTML collapses ordinary ones.
 var threadSpacing = strings.Repeat("\u00a0", 8)
 
-// commentText renders a comment as Telegram HTML: the author, the text, then
-// the date and likes, separated by blank lines. A deleted comment shows only
+// commentText renders a comment as Telegram HTML: the author, marked if the post
+// is theirs too, the text, then the date and likes, separated by blank lines. A deleted comment shows only
 // its author, if known. groups gives the names of the groups that comment.
 func commentText(c content.Comment, textAttachments []string, groups map[int64]content.Group, loc *time.Location) string {
 	body, stats := commentParts(c, textAttachments, groups, loc)
@@ -39,6 +39,9 @@ func commentParts(c content.Comment, textAttachments []string, groups map[int64]
 
 	var parts []string
 	if a := author(c, groups); a != "" {
+		if c.ByPostAuthor {
+			a += " · автор"
+		}
 		parts = append(parts, spacing+a)
 	}
 	if c.Deleted {
