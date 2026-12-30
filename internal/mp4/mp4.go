@@ -1,4 +1,5 @@
-// Package mp4 reads the frame size and the length of a video from its header.
+// Package mp4 reads the frame size and the length of a video from its header and
+// tells a file that was not copied to the end.
 package mp4
 
 import (
@@ -6,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 )
 
 // Info is what a player needs to know before it has the whole file.
@@ -68,6 +70,29 @@ func Read(r io.ReadSeeker) (Info, error) {
 	return Info{}, errors.New("mp4: no video track")
 }
 
+// errBadSize is a box that does not fit where it is.
+var errBadSize = errors.New("bad size")
+
+// CheckComplete reports a file that ends before its header says: a copy that
+// was interrupted. It looks only at the outer boxes, not at the video itself.
+func CheckComplete(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if _, err := boxes(f, 0, info.Size()); errors.Is(err, errBadSize) {
+		return fmt.Errorf("%s is cut short, copy it again: %w", path, err)
+	} else if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
 func find(bs []box, kind string) (box, bool) {
 	for _, b := range bs {
 		if b.kind == kind {
@@ -97,7 +122,7 @@ func boxes(r io.ReadSeeker, start, end int64) ([]box, error) {
 			size, body = int64(binary.BigEndian.Uint64(long)), body+8
 		}
 		if size < body-pos || size > end-pos {
-			return nil, fmt.Errorf("mp4: box %q at %d has bad size %d", head[4:8], pos, size)
+			return nil, fmt.Errorf("mp4: box %q at %d: %w %d, %d left", head[4:8], pos, errBadSize, size, end-pos)
 		}
 		res = append(res, box{kind: string(head[4:8]), start: body, end: pos + size})
 		pos += size

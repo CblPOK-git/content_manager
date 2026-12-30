@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cblpok-git/content_manager/internal/content"
+	"github.com/cblpok-git/content_manager/internal/mp4"
 	"github.com/cblpok-git/content_manager/internal/render"
 )
 
@@ -129,6 +130,11 @@ func loadMessages(root string) (messages [][]file, names []string, err error) {
 // shrink re-encodes the file to at most size bytes and replaces it. The
 // original stays until the new file is checked.
 func shrink(ctx context.Context, path string, size int64) error {
+	if filepath.Ext(path) == ".mp4" {
+		if err := mp4.CheckComplete(path); err != nil {
+			return err
+		}
+	}
 	seconds, err := duration(ctx, path)
 	if err != nil {
 		return err

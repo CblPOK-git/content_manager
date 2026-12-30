@@ -17,6 +17,9 @@ func TestCheckLimits(t *testing.T) {
 		}
 		return File{Path: path}
 	}
+	// the header promises 100 bytes
+	cut := filepath.Join(dir, "cut.mp4")
+	writeFile(t, cut, "\x00\x00\x00\x64mdat only the start")
 	half := sized("half.mp4", MaxUploadBytes/2)
 	tests := []struct {
 		name string
@@ -26,6 +29,7 @@ func TestCheckLimits(t *testing.T) {
 		{"fits exactly", Message{Files: []File{half, half}}, ""},
 		{"files together are over", Message{Files: []File{half, half, sized("one", 1)}}, "cmd/shrink"},
 		{"no such file", Message{Files: []File{{Path: filepath.Join(dir, "nope.jpg")}}}, "nope.jpg"},
+		{"video cut short", Message{Files: []File{{Path: cut}}}, "cut short"},
 		{"long rich text", Message{Kind: KindRich, Text: strings.Repeat("я", maxRichRunes+1)}, "characters"},
 		{"longest rich text", Message{Kind: KindRich, Text: strings.Repeat("я", maxRichRunes)}, ""},
 	}

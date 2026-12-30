@@ -3,7 +3,10 @@ package render
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"unicode/utf8"
+
+	"github.com/cblpok-git/content_manager/internal/mp4"
 )
 
 // Telegram's limits for one message.
@@ -15,8 +18,9 @@ const (
 	maxRichMedia   = 50
 )
 
-// checkLimits finds out before sending what Telegram would refuse. The files
-// are only looked at, so a missing one of a linked post is found here too.
+// checkLimits finds out before sending what Telegram would refuse, or show
+// broken: a video that was not copied to the end. A missing file of a linked
+// post is found here too.
 func checkLimits(m Message) error {
 	var total int64
 	for _, f := range m.Files {
@@ -25,6 +29,11 @@ func checkLimits(m Message) error {
 			return fmt.Errorf("missing file: %w", err)
 		}
 		total += info.Size()
+		if filepath.Ext(f.Path) == ".mp4" {
+			if err := mp4.CheckComplete(f.Path); err != nil {
+				return err
+			}
+		}
 	}
 	if total > MaxUploadBytes {
 		return fmt.Errorf("files take %d MB, a bot can send %d: run cmd/shrink", total/1_000_000, MaxUploadBytes/1_000_000)

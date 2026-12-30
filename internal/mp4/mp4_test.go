@@ -3,7 +3,10 @@ package mp4
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -74,5 +77,19 @@ func TestReadErrors(t *testing.T) {
 				t.Errorf("Read = %+v, want an error", got)
 			}
 		})
+	}
+}
+
+func TestCheckComplete(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "video.mp4")
+	whole := slices.Concat(mkBox("moov", trak(straight, 1280, 720)), mkBox("mdat", make([]byte, 100)))
+	for cut, want := range map[int]string{0: "", 1: "cut short", 90: "cut short"} {
+		if err := os.WriteFile(path, whole[:len(whole)-cut], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := CheckComplete(path)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%d bytes cut: err = %v, want %q in it", cut, err, want)
+		}
 	}
 }
