@@ -29,7 +29,7 @@ func linkedRenderer(t *testing.T) *Renderer {
 	post := func(id int64, dir string) content.Post {
 		return content.Post{ID: id, Dir: dir, Attachments: []content.Attachment{photo("photo_0.jpg")}}
 	}
-	return NewRenderer(&content.Export{Root: root, Owner: -1,
+	return NewRenderer(&content.Export{Root: root, SourceGroupID: -1,
 		Posts:  []content.Post{post(5, "posts/5")},
 		Groups: map[int64]content.Group{-1: {Name: "Наша"}, -2: {Name: "Чужая"}},
 		Linked: content.Linked{

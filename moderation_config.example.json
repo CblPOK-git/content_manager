@@ -1,0 +1,7 @@
+{
+  "edit_days": 7,
+  "labels": [
+    {"key": "ok", "title": "✅ Одобрено"},
+    {"key": "ad", "title": "💵 Реклама"}
+  ]
+}

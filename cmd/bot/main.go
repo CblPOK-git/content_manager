@@ -67,15 +67,16 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("time load location: %w", err)
 	}
+	wall := s.Wall(export.SourceGroupID)
 	renderer := render.NewRenderer(export, loc)
 
-	poster := publisher.NewPoster(s, telegram.NewRetrying(cliPoster, 3, logger), conf.TelegramChannelID, renderer)
-	commenter := publisher.NewCommenter(s, cliCommenter, telegram.NewRetrying(cliCommenter, 3, logger), publisher.CommenterConfig{
+	poster := publisher.NewPoster(wall, telegram.NewRetrying(cliPoster, 3, logger), conf.TelegramChannelID, renderer)
+	commenter := publisher.NewCommenter(wall, cliCommenter, telegram.NewRetrying(cliCommenter, 3, logger), publisher.CommenterConfig{
 		PostsChatID:    conf.TelegramChannelID,
 		CommentsChatID: conf.TelegramCommentsChatID,
 		Render:         renderer,
 		Pause:          5 * time.Second,
 	})
 
-	return publisher.NewRunner(s, poster, commenter, logger).RunOnce(ctx, export.Posts, export.Comments)
+	return publisher.NewRunner(wall, poster, commenter, logger).RunOnce(ctx, export.Posts, export.Comments)
 }

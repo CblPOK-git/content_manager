@@ -11,9 +11,9 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if e.Root != testRoot || e.Owner != -1 || len(e.Posts) == 0 || len(e.Comments) == 0 || len(e.Groups) == 0 {
-		t.Errorf("Load = root %q, owner %d, %d posts, %d commented, %d groups; want all of them set",
-			e.Root, e.Owner, len(e.Posts), len(e.Comments), len(e.Groups))
+	if e.Root != testRoot || e.SourceGroupID != -1 || len(e.Posts) == 0 || len(e.Comments) == 0 || len(e.Groups) == 0 {
+		t.Errorf("Load = root %q, sourceGroupID %d, %d posts, %d commented, %d groups; want all of them set",
+			e.Root, e.SourceGroupID, len(e.Posts), len(e.Comments), len(e.Groups))
 	}
 }
 

@@ -105,11 +105,11 @@ func attachmentTypes(as []Attachment) []string {
 	return types
 }
 
-func TestLoadManifestNoOwner(t *testing.T) {
+func TestLoadManifestNoSourceGroupID(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "manifest.json"), `{"posts": []}`)
 	if _, err := loadManifest(root); err == nil {
-		t.Error("a manifest without owner: want error")
+		t.Error("a manifest without sourceGroupID: want error")
 	}
 }
 

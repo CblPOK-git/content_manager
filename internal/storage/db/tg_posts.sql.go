@@ -12,16 +12,17 @@ import (
 )
 
 const discussionCopy = `-- name: DiscussionCopy :one
-SELECT discussion_msg_id FROM tg_posts WHERE source_post_id = $1 AND chat_id = $2
+SELECT discussion_msg_id FROM tg_posts WHERE source_group_id = $1 AND source_post_id = $2 AND chat_id = $3
 `
 
 type DiscussionCopyParams struct {
-	SourcePostID int64
-	ChatID       int64
+	SourceGroupID int64
+	SourcePostID  int64
+	ChatID        int64
 }
 
 func (q *Queries) DiscussionCopy(ctx context.Context, arg DiscussionCopyParams) (pgtype.Int8, error) {
-	row := q.db.QueryRow(ctx, discussionCopy, arg.SourcePostID, arg.ChatID)
+	row := q.db.QueryRow(ctx, discussionCopy, arg.SourceGroupID, arg.SourcePostID, arg.ChatID)
 	var discussion_msg_id pgtype.Int8
 	err := row.Scan(&discussion_msg_id)
 	return discussion_msg_id, err
@@ -30,11 +31,16 @@ func (q *Queries) DiscussionCopy(ctx context.Context, arg DiscussionCopyParams) 
 const interruptedWhileSending = `-- name: InterruptedWhileSending :execrows
 UPDATE tg_posts
 SET status = 'unknown', error = 'interrupted while sending; check the channel by hand'
-WHERE chat_id = $1 AND status = 'sending'
+WHERE source_group_id = $1 AND chat_id = $2 AND status = 'sending'
 `
 
-func (q *Queries) InterruptedWhileSending(ctx context.Context, chatID int64) (int64, error) {
-	result, err := q.db.Exec(ctx, interruptedWhileSending, chatID)
+type InterruptedWhileSendingParams struct {
+	SourceGroupID int64
+	ChatID        int64
+}
+
+func (q *Queries) InterruptedWhileSending(ctx context.Context, arg InterruptedWhileSendingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, interruptedWhileSending, arg.SourceGroupID, arg.ChatID)
 	if err != nil {
 		return 0, err
 	}
@@ -44,17 +50,23 @@ func (q *Queries) InterruptedWhileSending(ctx context.Context, chatID int64) (in
 const messageFailed = `-- name: MessageFailed :execrows
 UPDATE tg_posts
 SET status = 'failed', error = $1
-WHERE source_post_id = $2 AND chat_id = $3 AND status = 'sending'
+WHERE source_group_id = $2 AND source_post_id = $3 AND chat_id = $4 AND status = 'sending'
 `
 
 type MessageFailedParams struct {
-	Error        pgtype.Text
-	SourcePostID int64
-	ChatID       int64
+	Error         pgtype.Text
+	SourceGroupID int64
+	SourcePostID  int64
+	ChatID        int64
 }
 
 func (q *Queries) MessageFailed(ctx context.Context, arg MessageFailedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, messageFailed, arg.Error, arg.SourcePostID, arg.ChatID)
+	result, err := q.db.Exec(ctx, messageFailed,
+		arg.Error,
+		arg.SourceGroupID,
+		arg.SourcePostID,
+		arg.ChatID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -64,17 +76,23 @@ func (q *Queries) MessageFailed(ctx context.Context, arg MessageFailedParams) (i
 const messageSent = `-- name: MessageSent :execrows
 UPDATE tg_posts
 SET status = 'sent', message_id = $1, sent_at = now()
-WHERE source_post_id = $2 AND chat_id = $3 AND status = 'sending'
+WHERE source_group_id = $2 AND source_post_id = $3 AND chat_id = $4 AND status = 'sending'
 `
 
 type MessageSentParams struct {
-	MessageID    pgtype.Int8
-	SourcePostID int64
-	ChatID       int64
+	MessageID     pgtype.Int8
+	SourceGroupID int64
+	SourcePostID  int64
+	ChatID        int64
 }
 
 func (q *Queries) MessageSent(ctx context.Context, arg MessageSentParams) (int64, error) {
-	result, err := q.db.Exec(ctx, messageSent, arg.MessageID, arg.SourcePostID, arg.ChatID)
+	result, err := q.db.Exec(ctx, messageSent,
+		arg.MessageID,
+		arg.SourceGroupID,
+		arg.SourcePostID,
+		arg.ChatID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -83,16 +101,17 @@ func (q *Queries) MessageSent(ctx context.Context, arg MessageSentParams) (int64
 
 const setCommentsFinished = `-- name: SetCommentsFinished :execrows
 UPDATE tg_posts
-SET comments_finished = true WHERE source_post_id = $1 AND chat_id = $2 AND status = 'sent'
+SET comments_finished = true WHERE source_group_id = $1 AND source_post_id = $2 AND chat_id = $3 AND status = 'sent'
 `
 
 type SetCommentsFinishedParams struct {
-	SourcePostID int64
-	ChatID       int64
+	SourceGroupID int64
+	SourcePostID  int64
+	ChatID        int64
 }
 
 func (q *Queries) SetCommentsFinished(ctx context.Context, arg SetCommentsFinishedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setCommentsFinished, arg.SourcePostID, arg.ChatID)
+	result, err := q.db.Exec(ctx, setCommentsFinished, arg.SourceGroupID, arg.SourcePostID, arg.ChatID)
 	if err != nil {
 		return 0, err
 	}
@@ -101,17 +120,23 @@ func (q *Queries) SetCommentsFinished(ctx context.Context, arg SetCommentsFinish
 
 const setDiscussionCopy = `-- name: SetDiscussionCopy :execrows
 UPDATE tg_posts
-SET discussion_msg_id = $1 WHERE source_post_id = $2 AND chat_id = $3 AND status = 'sent'
+SET discussion_msg_id = $1 WHERE source_group_id = $2 AND source_post_id = $3 AND chat_id = $4 AND status = 'sent'
 `
 
 type SetDiscussionCopyParams struct {
 	DiscussionMsgID pgtype.Int8
+	SourceGroupID   int64
 	SourcePostID    int64
 	ChatID          int64
 }
 
 func (q *Queries) SetDiscussionCopy(ctx context.Context, arg SetDiscussionCopyParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setDiscussionCopy, arg.DiscussionMsgID, arg.SourcePostID, arg.ChatID)
+	result, err := q.db.Exec(ctx, setDiscussionCopy,
+		arg.DiscussionMsgID,
+		arg.SourceGroupID,
+		arg.SourcePostID,
+		arg.ChatID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -119,25 +144,31 @@ func (q *Queries) SetDiscussionCopy(ctx context.Context, arg SetDiscussionCopyPa
 }
 
 const startPost = `-- name: StartPost :exec
-INSERT INTO tg_posts (source_post_id, chat_id, status) VALUES ($1, $2, 'sending')
+INSERT INTO tg_posts (source_group_id, source_post_id, chat_id, status) VALUES ($1, $2, $3, 'sending')
 `
 
 type StartPostParams struct {
-	SourcePostID int64
-	ChatID       int64
+	SourceGroupID int64
+	SourcePostID  int64
+	ChatID        int64
 }
 
 func (q *Queries) StartPost(ctx context.Context, arg StartPostParams) error {
-	_, err := q.db.Exec(ctx, startPost, arg.SourcePostID, arg.ChatID)
+	_, err := q.db.Exec(ctx, startPost, arg.SourceGroupID, arg.SourcePostID, arg.ChatID)
 	return err
 }
 
 const touchedPostIDs = `-- name: TouchedPostIDs :many
-SELECT source_post_id FROM tg_posts WHERE chat_id = $1
+SELECT source_post_id FROM tg_posts WHERE source_group_id = $1 AND chat_id = $2
 `
 
-func (q *Queries) TouchedPostIDs(ctx context.Context, chatID int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, touchedPostIDs, chatID)
+type TouchedPostIDsParams struct {
+	SourceGroupID int64
+	ChatID        int64
+}
+
+func (q *Queries) TouchedPostIDs(ctx context.Context, arg TouchedPostIDsParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, touchedPostIDs, arg.SourceGroupID, arg.ChatID)
 	if err != nil {
 		return nil, err
 	}
@@ -158,18 +189,23 @@ func (q *Queries) TouchedPostIDs(ctx context.Context, chatID int64) ([]int64, er
 
 const unfinishedPost = `-- name: UnfinishedPost :one
 SELECT source_post_id, message_id FROM tg_posts
-WHERE chat_id = $1 AND status = 'sent' AND NOT comments_finished
+WHERE source_group_id = $1 AND chat_id = $2 AND status = 'sent' AND NOT comments_finished
 ORDER BY sent_at
 LIMIT 1
 `
+
+type UnfinishedPostParams struct {
+	SourceGroupID int64
+	ChatID        int64
+}
 
 type UnfinishedPostRow struct {
 	SourcePostID int64
 	MessageID    pgtype.Int8
 }
 
-func (q *Queries) UnfinishedPost(ctx context.Context, chatID int64) (UnfinishedPostRow, error) {
-	row := q.db.QueryRow(ctx, unfinishedPost, chatID)
+func (q *Queries) UnfinishedPost(ctx context.Context, arg UnfinishedPostParams) (UnfinishedPostRow, error) {
+	row := q.db.QueryRow(ctx, unfinishedPost, arg.SourceGroupID, arg.ChatID)
 	var i UnfinishedPostRow
 	err := row.Scan(&i.SourcePostID, &i.MessageID)
 	return i, err

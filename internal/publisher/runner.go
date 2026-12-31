@@ -35,8 +35,8 @@ func NewRunner(s RunStore, p *Poster, c *Commenter, log *slog.Logger) *Runner {
 
 // RunOnce finishes the post left by an interrupted run or, if there is none,
 // publishes the next one with its comments. comments are by post id, as
-// content.Export has them. Only one run may work at a time: another
-// one would take its sending rows for interrupted.
+// content.Export has them. Only one run per wall and channel may work at a
+// time: another one would take its sending rows for interrupted.
 func (r *Runner) RunOnce(ctx context.Context, posts []content.Post, comments map[int64][]content.Comment) error {
 	if err := r.markInterrupted(ctx); err != nil {
 		return err

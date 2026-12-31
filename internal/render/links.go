@@ -34,7 +34,7 @@ func (l *links) find(ref vkmarkup.Ref) (photo content.LinkedPhoto, post content.
 		return photo, post, ok
 	}
 	post, ok = l.r.export.FindPost(ref.Key)
-	if ok && ref.Key == fmt.Sprintf("%d_%d", l.r.export.Owner, l.self) {
+	if ok && ref.Key == fmt.Sprintf("%d_%d", l.r.export.SourceGroupID, l.self) {
 		return photo, post, false
 	}
 	return photo, post, ok

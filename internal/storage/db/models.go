@@ -8,6 +8,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type PostLabel struct {
+	SourceGroupID int64
+	SourcePostID  int64
+	Label         string
+	DecidedAt     pgtype.Timestamptz
+}
+
 type TgComment struct {
 	SourceCommentID int64
 	SourcePostID    int64
@@ -17,6 +24,7 @@ type TgComment struct {
 	Error           pgtype.Text
 	CreatedAt       pgtype.Timestamptz
 	SentAt          pgtype.Timestamptz
+	SourceGroupID   int64
 }
 
 type TgPost struct {
@@ -29,4 +37,5 @@ type TgPost struct {
 	SentAt           pgtype.Timestamptz
 	DiscussionMsgID  pgtype.Int8
 	CommentsFinished bool
+	SourceGroupID    int64
 }

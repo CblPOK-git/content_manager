@@ -11,12 +11,22 @@ import (
 	"github.com/cblpok-git/content_manager/internal/publisher"
 )
 
+// testWall is a wall with a way to look into the database.
+type testWall struct {
+	*Wall
+	*Storage
+}
+
+// testSourceGroupID is no real wall: those of groups are negative, of people positive
+// but in no export.
+const testSourceGroupID = 1
+
 // newTestStorage connects to the database from DATABASE_URL (the dev one from
 // compose, with migrations applied); without it the test is skipped.
 // It also returns a chat id of the test's own: real channel ids are negative,
 // so a random positive one never meets real data. Its rows are deleted after
 // the test.
-func newTestStorage(t *testing.T) (*Storage, int64) {
+func newTestStorage(t *testing.T) (testWall, int64) {
 	t.Helper()
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
@@ -37,7 +47,7 @@ func newTestStorage(t *testing.T) (*Storage, int64) {
 		}
 		s.Close()
 	})
-	return s, chatID
+	return testWall{s.Wall(testSourceGroupID), s}, chatID
 }
 
 // row reads the stored state of a post.
@@ -48,7 +58,7 @@ type row struct {
 	sent      bool // sent_at is set
 }
 
-func readRow(t *testing.T, s *Storage, postID, chatID int64) row {
+func readRow(t *testing.T, s testWall, postID, chatID int64) row {
 	t.Helper()
 	var r row
 	err := s.pool.QueryRow(context.Background(),
@@ -268,7 +278,7 @@ func TestDiscussionCopy(t *testing.T) {
 }
 
 // readComment reads the stored state of a comment.
-func readComment(t *testing.T, s *Storage, commentID, chatID int64) row {
+func readComment(t *testing.T, s testWall, commentID, chatID int64) row {
 	t.Helper()
 	var r row
 	err := s.pool.QueryRow(context.Background(),
@@ -446,7 +456,7 @@ func TestCommentsOfPost(t *testing.T) {
 }
 
 // sendPost puts a post into the sent state.
-func sendPost(t *testing.T, s *Storage, postID, chatID int64, messageID int) {
+func sendPost(t *testing.T, s testWall, postID, chatID int64, messageID int) {
 	t.Helper()
 	ctx := context.Background()
 	if err := s.StartPost(ctx, postID, chatID); err != nil {
@@ -523,5 +533,37 @@ func TestSetCommentsFinished(t *testing.T) {
 	}
 	if r := readRow(t, s, 1, chat); r.status != "sent" || r.messageID == nil || *r.messageID != 42 {
 		t.Errorf("row = %+v, want still sent with message id 42", r)
+	}
+}
+
+// Two walls in one chat: the ids repeat, the rows are separate.
+func TestWallsShareChat(t *testing.T) {
+	s, chat := newTestStorage(t)
+	other := s.Storage.Wall(testSourceGroupID + 1)
+	ctx := context.Background()
+
+	for name, w := range map[string]*Wall{"one": s.Wall, "other": other} {
+		if err := w.StartPost(ctx, 1, chat); err != nil {
+			t.Fatalf("%s wall: StartPost: %v", name, err)
+		}
+		if err := w.StartComment(ctx, 11, 1, chat); err != nil {
+			t.Fatalf("%s wall: StartComment: %v", name, err)
+		}
+	}
+	if err := s.MarkSent(ctx, 1, chat, 42); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok, err := other.UnfinishedPost(ctx, chat); ok || err != nil {
+		t.Errorf("the other wall sees an unfinished post: %v, %v", ok, err)
+	}
+	// what one wall is sending now is not interrupted for the other
+	if n, err := s.MarkInterrupted(ctx, chat); n != 0 || err != nil {
+		t.Errorf("MarkInterrupted = %d, %v, want 0", n, err)
+	}
+	if n, err := s.MarkCommentsInterrupted(ctx, chat); n != 1 || err != nil {
+		t.Errorf("MarkCommentsInterrupted = %d, %v, want only its own 1", n, err)
+	}
+	if err := other.MarkSent(ctx, 1, chat, 43); err != nil {
+		t.Errorf("the other wall cannot finish its post: %v", err)
 	}
 }

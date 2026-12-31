@@ -4,40 +4,44 @@ import "testing"
 
 func TestLoad(t *testing.T) {
 	tests := []struct {
-		name           string
-		token          string
-		channelID      string
-		databaseURL    string
-		contentRoot    string
-		commenterToken string
-		commentsChatID string
-		wantErr        bool
-		want           Config
+		name             string
+		token            string
+		channelID        string
+		databaseURL      string
+		contentRoot      string
+		moderationConfig string
+		commenterToken   string
+		commentsChatID   string
+		moderatorsChatID string
+		wantErr          bool
+		want             Config
 	}{
 		{
-			name:           "all set",
-			token:          "abc",
-			channelID:      "-12345",
-			databaseURL:    "asdf",
-			contentRoot:    "/data/export",
-			commenterToken: "def",
-			commentsChatID: "-67890",
-			want: Config{TelegramPublisherToken: "abc", TelegramChannelID: -12345, DatabaseURL: "asdf", ContentRoot: "/data/export",
-				TelegramCommenterToken: "def", TelegramCommentsChatID: -67890},
+			name:             "all set",
+			token:            "abc",
+			channelID:        "-12345",
+			databaseURL:      "asdf",
+			contentRoot:      "/data/export",
+			moderationConfig: "/data/moderation_config.json",
+			commenterToken:   "def",
+			commentsChatID:   "-67890",
+			moderatorsChatID: "-555",
+			want: Config{TelegramPublisherToken: "abc", TelegramChannelID: -12345, DatabaseURL: "asdf", ContentRoot: "/data/export", ModerationConfig: "/data/moderation_config.json",
+				TelegramCommenterToken: "def", TelegramCommentsChatID: -67890, TelegramModeratorsChatID: -555},
 		},
 		{
 			name:        "content root defaults when unset",
 			token:       "abc",
 			channelID:   "-12345",
 			databaseURL: "asdf",
-			want:        Config{TelegramPublisherToken: "abc", TelegramChannelID: -12345, DatabaseURL: "asdf", ContentRoot: "content"},
+			want:        Config{TelegramPublisherToken: "abc", TelegramChannelID: -12345, DatabaseURL: "asdf", ContentRoot: "content", ModerationConfig: "moderation_config.json"},
 		},
 		{
 			name:        "comments bot is optional",
 			token:       "abc",
 			channelID:   "-12345",
 			databaseURL: "asdf",
-			want:        Config{TelegramPublisherToken: "abc", TelegramChannelID: -12345, DatabaseURL: "asdf", ContentRoot: "content"},
+			want:        Config{TelegramPublisherToken: "abc", TelegramChannelID: -12345, DatabaseURL: "asdf", ContentRoot: "content", ModerationConfig: "moderation_config.json"},
 		},
 		{
 			name:        "token missing",
@@ -74,6 +78,14 @@ func TestLoad(t *testing.T) {
 			commentsChatID: "asdf",
 			wantErr:        true,
 		},
+		{
+			name:             "moderators chat id not a number",
+			token:            "abc",
+			channelID:        "-12345",
+			databaseURL:      "asdf",
+			moderatorsChatID: "asdf",
+			wantErr:          true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -82,8 +94,10 @@ func TestLoad(t *testing.T) {
 			t.Setenv("TELEGRAM_CHANNEL_ID", tt.channelID)
 			t.Setenv("DATABASE_URL", tt.databaseURL)
 			t.Setenv("CONTENT_ROOT", tt.contentRoot)
+			t.Setenv("MODERATION_CONFIG", tt.moderationConfig)
 			t.Setenv("TELEGRAM_COMMENTER_TOKEN", tt.commenterToken)
 			t.Setenv("TELEGRAM_COMMENTS_CHAT_ID", tt.commentsChatID)
+			t.Setenv("TELEGRAM_MODERATORS_CHAT_ID", tt.moderatorsChatID)
 
 			got, err := Load()
 

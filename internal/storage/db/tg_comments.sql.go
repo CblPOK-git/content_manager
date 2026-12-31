@@ -14,17 +14,23 @@ import (
 const commentFailed = `-- name: CommentFailed :execrows
 UPDATE tg_comments
 SET status = 'failed', error = $1
-WHERE source_comment_id = $2 AND chat_id = $3 AND status = 'sending'
+WHERE source_group_id = $2 AND source_comment_id = $3 AND chat_id = $4 AND status = 'sending'
 `
 
 type CommentFailedParams struct {
 	Error           pgtype.Text
+	SourceGroupID   int64
 	SourceCommentID int64
 	ChatID          int64
 }
 
 func (q *Queries) CommentFailed(ctx context.Context, arg CommentFailedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, commentFailed, arg.Error, arg.SourceCommentID, arg.ChatID)
+	result, err := q.db.Exec(ctx, commentFailed,
+		arg.Error,
+		arg.SourceGroupID,
+		arg.SourceCommentID,
+		arg.ChatID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -34,17 +40,23 @@ func (q *Queries) CommentFailed(ctx context.Context, arg CommentFailedParams) (i
 const commentSent = `-- name: CommentSent :execrows
 UPDATE tg_comments
 SET status = 'sent', message_id = $1, sent_at = now()
-WHERE source_comment_id = $2 AND chat_id = $3 AND status = 'sending'
+WHERE source_group_id = $2 AND source_comment_id = $3 AND chat_id = $4 AND status = 'sending'
 `
 
 type CommentSentParams struct {
 	MessageID       pgtype.Int8
+	SourceGroupID   int64
 	SourceCommentID int64
 	ChatID          int64
 }
 
 func (q *Queries) CommentSent(ctx context.Context, arg CommentSentParams) (int64, error) {
-	result, err := q.db.Exec(ctx, commentSent, arg.MessageID, arg.SourceCommentID, arg.ChatID)
+	result, err := q.db.Exec(ctx, commentSent,
+		arg.MessageID,
+		arg.SourceGroupID,
+		arg.SourceCommentID,
+		arg.ChatID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -54,11 +66,16 @@ func (q *Queries) CommentSent(ctx context.Context, arg CommentSentParams) (int64
 const commentsInterrupted = `-- name: CommentsInterrupted :execrows
 UPDATE tg_comments
 SET status = 'unknown', error = 'interrupted while sending; check the channel by hand'
-WHERE chat_id = $1 AND status = 'sending'
+WHERE source_group_id = $1 AND chat_id = $2 AND status = 'sending'
 `
 
-func (q *Queries) CommentsInterrupted(ctx context.Context, chatID int64) (int64, error) {
-	result, err := q.db.Exec(ctx, commentsInterrupted, chatID)
+type CommentsInterruptedParams struct {
+	SourceGroupID int64
+	ChatID        int64
+}
+
+func (q *Queries) CommentsInterrupted(ctx context.Context, arg CommentsInterruptedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, commentsInterrupted, arg.SourceGroupID, arg.ChatID)
 	if err != nil {
 		return 0, err
 	}
@@ -66,12 +83,13 @@ func (q *Queries) CommentsInterrupted(ctx context.Context, chatID int64) (int64,
 }
 
 const commentsOfPost = `-- name: CommentsOfPost :many
-SELECT source_comment_id, status, message_id FROM tg_comments WHERE source_post_id = $1 AND chat_id = $2
+SELECT source_comment_id, status, message_id FROM tg_comments WHERE source_group_id = $1 AND source_post_id = $2 AND chat_id = $3
 `
 
 type CommentsOfPostParams struct {
-	SourcePostID int64
-	ChatID       int64
+	SourceGroupID int64
+	SourcePostID  int64
+	ChatID        int64
 }
 
 type CommentsOfPostRow struct {
@@ -81,7 +99,7 @@ type CommentsOfPostRow struct {
 }
 
 func (q *Queries) CommentsOfPost(ctx context.Context, arg CommentsOfPostParams) ([]CommentsOfPostRow, error) {
-	rows, err := q.db.Query(ctx, commentsOfPost, arg.SourcePostID, arg.ChatID)
+	rows, err := q.db.Query(ctx, commentsOfPost, arg.SourceGroupID, arg.SourcePostID, arg.ChatID)
 	if err != nil {
 		return nil, err
 	}
@@ -101,21 +119,27 @@ func (q *Queries) CommentsOfPost(ctx context.Context, arg CommentsOfPostParams) 
 }
 
 const startComment = `-- name: StartComment :execrows
-INSERT INTO tg_comments (source_comment_id, source_post_id, chat_id, status)
-VALUES ($1, $2, $3, 'sending')
-ON CONFLICT (source_comment_id, chat_id) DO UPDATE
+INSERT INTO tg_comments (source_group_id, source_comment_id, source_post_id, chat_id, status)
+VALUES ($1, $2, $3, $4, 'sending')
+ON CONFLICT (source_group_id, source_comment_id, chat_id) DO UPDATE
 SET status = 'sending', error = NULL
 WHERE tg_comments.status = 'failed'
 `
 
 type StartCommentParams struct {
+	SourceGroupID   int64
 	SourceCommentID int64
 	SourcePostID    int64
 	ChatID          int64
 }
 
 func (q *Queries) StartComment(ctx context.Context, arg StartCommentParams) (int64, error) {
-	result, err := q.db.Exec(ctx, startComment, arg.SourceCommentID, arg.SourcePostID, arg.ChatID)
+	result, err := q.db.Exec(ctx, startComment,
+		arg.SourceGroupID,
+		arg.SourceCommentID,
+		arg.SourcePostID,
+		arg.ChatID,
+	)
 	if err != nil {
 		return 0, err
 	}

@@ -29,7 +29,7 @@ func TestLinked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadLinked: %v", err)
 	}
-	e := &Export{Owner: -1, Posts: []Post{{ID: 7, Dir: "posts/000007"}}, Linked: l}
+	e := &Export{SourceGroupID: -1, Posts: []Post{{ID: 7, Dir: "posts/000007"}}, Linked: l}
 
 	tests := []struct {
 		name, key string

@@ -1,4 +1,5 @@
 /bin/
 .env
 TODO.md
+/moderation_config.json
 /content*/

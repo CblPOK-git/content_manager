@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Storage keeps in Postgres what the publisher has sent.
+// Storage keeps in Postgres what is sent and how the posts are labelled.
 type Storage struct {
 	pool *pgxpool.Pool
 	q    *db.Queries
@@ -38,11 +38,24 @@ func (s *Storage) Close() {
 	s.pool.Close()
 }
 
+// Wall keeps what is sent of one VK wall. Another wall may be published to the
+// same chat by another program: their rows do not mix.
+type Wall struct {
+	q             *db.Queries
+	sourceGroupID int64
+}
+
+// Wall gives access to the rows of the wall, sourceGroupID as in content.Export.
+func (s *Storage) Wall(sourceGroupID int64) *Wall {
+	return &Wall{q: s.q, sourceGroupID: sourceGroupID}
+}
+
 // StartPost takes a post to send, publisher.ErrAlreadyTaken when it has a row.
-func (s *Storage) StartPost(ctx context.Context, postID, chatID int64) error {
-	err := s.q.StartPost(ctx, db.StartPostParams{
-		SourcePostID: postID,
-		ChatID:       chatID,
+func (w *Wall) StartPost(ctx context.Context, postID, chatID int64) error {
+	err := w.q.StartPost(ctx, db.StartPostParams{
+		SourceGroupID: w.sourceGroupID,
+		SourcePostID:  postID,
+		ChatID:        chatID,
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -54,11 +67,12 @@ func (s *Storage) StartPost(ctx context.Context, postID, chatID int64) error {
 	return nil
 }
 
-func (s *Storage) MarkSent(ctx context.Context, postID, chatID int64, messageID int) error {
-	n, err := s.q.MessageSent(ctx, db.MessageSentParams{
-		MessageID:    pgtype.Int8{Int64: int64(messageID), Valid: true},
-		SourcePostID: postID,
-		ChatID:       chatID,
+func (w *Wall) MarkSent(ctx context.Context, postID, chatID int64, messageID int) error {
+	n, err := w.q.MessageSent(ctx, db.MessageSentParams{
+		SourceGroupID: w.sourceGroupID,
+		MessageID:     pgtype.Int8{Int64: int64(messageID), Valid: true},
+		SourcePostID:  postID,
+		ChatID:        chatID,
 	})
 
 	if err != nil {
@@ -70,11 +84,12 @@ func (s *Storage) MarkSent(ctx context.Context, postID, chatID int64, messageID 
 	return nil
 }
 
-func (s *Storage) MarkFailed(ctx context.Context, postID, chatID int64, reason error) error {
-	n, err := s.q.MessageFailed(ctx, db.MessageFailedParams{
-		Error:        pgtype.Text{String: reason.Error(), Valid: true},
-		SourcePostID: postID,
-		ChatID:       chatID,
+func (w *Wall) MarkFailed(ctx context.Context, postID, chatID int64, reason error) error {
+	n, err := w.q.MessageFailed(ctx, db.MessageFailedParams{
+		SourceGroupID: w.sourceGroupID,
+		Error:         pgtype.Text{String: reason.Error(), Valid: true},
+		SourcePostID:  postID,
+		ChatID:        chatID,
 	})
 
 	if err != nil {
@@ -86,8 +101,8 @@ func (s *Storage) MarkFailed(ctx context.Context, postID, chatID int64, reason e
 	return nil
 }
 
-func (s *Storage) TakenPostIDs(ctx context.Context, chatID int64) (map[int64]bool, error) {
-	touched, err := s.q.TouchedPostIDs(ctx, chatID)
+func (w *Wall) TakenPostIDs(ctx context.Context, chatID int64) (map[int64]bool, error) {
+	touched, err := w.q.TouchedPostIDs(ctx, db.TouchedPostIDsParams{SourceGroupID: w.sourceGroupID, ChatID: chatID})
 
 	if err != nil {
 		return nil, fmt.Errorf("touched post IDs: %w", err)
@@ -104,8 +119,8 @@ func (s *Storage) TakenPostIDs(ctx context.Context, chatID int64) (map[int64]boo
 
 // MarkInterrupted marks the posts left in sending state, by a crash or a kill,
 // as unknown: they may be in the channel or not, a human has to check.
-func (s *Storage) MarkInterrupted(ctx context.Context, chatID int64) (int64, error) {
-	n, err := s.q.InterruptedWhileSending(ctx, chatID)
+func (w *Wall) MarkInterrupted(ctx context.Context, chatID int64) (int64, error) {
+	n, err := w.q.InterruptedWhileSending(ctx, db.InterruptedWhileSendingParams{SourceGroupID: w.sourceGroupID, ChatID: chatID})
 	if err != nil {
 		return 0, fmt.Errorf("mark interrupted sending: %w", err)
 	}
@@ -115,8 +130,9 @@ func (s *Storage) MarkInterrupted(ctx context.Context, chatID int64) (int64, err
 
 // SetDiscussionCopy stores the id of the post's automatic copy in the
 // discussion group: comments are replies to it.
-func (s *Storage) SetDiscussionCopy(ctx context.Context, postID, chatID int64, messageID int) error {
-	n, err := s.q.SetDiscussionCopy(ctx, db.SetDiscussionCopyParams{
+func (w *Wall) SetDiscussionCopy(ctx context.Context, postID, chatID int64, messageID int) error {
+	n, err := w.q.SetDiscussionCopy(ctx, db.SetDiscussionCopyParams{
+		SourceGroupID:   w.sourceGroupID,
 		DiscussionMsgID: pgtype.Int8{Int64: int64(messageID), Valid: true},
 		SourcePostID:    postID,
 		ChatID:          chatID,
@@ -132,10 +148,11 @@ func (s *Storage) SetDiscussionCopy(ctx context.Context, postID, chatID int64, m
 
 // DiscussionCopy returns the id of the post's copy in the discussion group.
 // ok is false when the post is not sent or its copy is not caught yet.
-func (s *Storage) DiscussionCopy(ctx context.Context, postID, chatID int64) (messageID int, ok bool, err error) {
-	id, err := s.q.DiscussionCopy(ctx, db.DiscussionCopyParams{
-		SourcePostID: postID,
-		ChatID:       chatID,
+func (w *Wall) DiscussionCopy(ctx context.Context, postID, chatID int64) (messageID int, ok bool, err error) {
+	id, err := w.q.DiscussionCopy(ctx, db.DiscussionCopyParams{
+		SourceGroupID: w.sourceGroupID,
+		SourcePostID:  postID,
+		ChatID:        chatID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
@@ -149,8 +166,9 @@ func (s *Storage) DiscussionCopy(ctx context.Context, postID, chatID int64) (mes
 // StartComment takes a comment to send: a new one, or one that failed before,
 // since a failed comment is surely not in the group.
 // publisher.ErrAlreadyTaken when the comment is sent, being sent or unknown.
-func (s *Storage) StartComment(ctx context.Context, commentID, postID, chatID int64) error {
-	n, err := s.q.StartComment(ctx, db.StartCommentParams{
+func (w *Wall) StartComment(ctx context.Context, commentID, postID, chatID int64) error {
+	n, err := w.q.StartComment(ctx, db.StartCommentParams{
+		SourceGroupID:   w.sourceGroupID,
 		SourceCommentID: commentID,
 		SourcePostID:    postID,
 		ChatID:          chatID,
@@ -164,8 +182,9 @@ func (s *Storage) StartComment(ctx context.Context, commentID, postID, chatID in
 	return nil
 }
 
-func (s *Storage) MarkCommentSent(ctx context.Context, commentID, chatID int64, messageID int) error {
-	n, err := s.q.CommentSent(ctx, db.CommentSentParams{
+func (w *Wall) MarkCommentSent(ctx context.Context, commentID, chatID int64, messageID int) error {
+	n, err := w.q.CommentSent(ctx, db.CommentSentParams{
+		SourceGroupID:   w.sourceGroupID,
 		MessageID:       pgtype.Int8{Int64: int64(messageID), Valid: true},
 		SourceCommentID: commentID,
 		ChatID:          chatID,
@@ -179,8 +198,9 @@ func (s *Storage) MarkCommentSent(ctx context.Context, commentID, chatID int64, 
 	return nil
 }
 
-func (s *Storage) MarkCommentFailed(ctx context.Context, commentID, chatID int64, reason error) error {
-	n, err := s.q.CommentFailed(ctx, db.CommentFailedParams{
+func (w *Wall) MarkCommentFailed(ctx context.Context, commentID, chatID int64, reason error) error {
+	n, err := w.q.CommentFailed(ctx, db.CommentFailedParams{
+		SourceGroupID:   w.sourceGroupID,
 		Error:           pgtype.Text{String: reason.Error(), Valid: true},
 		SourceCommentID: commentID,
 		ChatID:          chatID,
@@ -195,8 +215,8 @@ func (s *Storage) MarkCommentFailed(ctx context.Context, commentID, chatID int64
 }
 
 // MarkCommentsInterrupted is MarkInterrupted for comments.
-func (s *Storage) MarkCommentsInterrupted(ctx context.Context, chatID int64) (int64, error) {
-	n, err := s.q.CommentsInterrupted(ctx, chatID)
+func (w *Wall) MarkCommentsInterrupted(ctx context.Context, chatID int64) (int64, error) {
+	n, err := w.q.CommentsInterrupted(ctx, db.CommentsInterruptedParams{SourceGroupID: w.sourceGroupID, ChatID: chatID})
 	if err != nil {
 		return 0, fmt.Errorf("mark interrupted comments: %w", err)
 	}
@@ -205,10 +225,11 @@ func (s *Storage) MarkCommentsInterrupted(ctx context.Context, chatID int64) (in
 
 // CommentsOfPost returns the state of every comment of the post that has a
 // row in the chat, by comment id.
-func (s *Storage) CommentsOfPost(ctx context.Context, postID, chatID int64) (map[int64]publisher.CommentState, error) {
-	rows, err := s.q.CommentsOfPost(ctx, db.CommentsOfPostParams{
-		SourcePostID: postID,
-		ChatID:       chatID,
+func (w *Wall) CommentsOfPost(ctx context.Context, postID, chatID int64) (map[int64]publisher.CommentState, error) {
+	rows, err := w.q.CommentsOfPost(ctx, db.CommentsOfPostParams{
+		SourceGroupID: w.sourceGroupID,
+		SourcePostID:  postID,
+		ChatID:        chatID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("comments of post: %w", err)
@@ -221,8 +242,8 @@ func (s *Storage) CommentsOfPost(ctx context.Context, postID, chatID int64) (map
 	return res, nil
 }
 
-func (s *Storage) UnfinishedPost(ctx context.Context, chatID int64) (postID int64, messageID int, ok bool, err error) {
-	row, err := s.q.UnfinishedPost(ctx, chatID)
+func (w *Wall) UnfinishedPost(ctx context.Context, chatID int64) (postID int64, messageID int, ok bool, err error) {
+	row, err := w.q.UnfinishedPost(ctx, db.UnfinishedPostParams{SourceGroupID: w.sourceGroupID, ChatID: chatID})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, 0, false, nil
@@ -233,8 +254,8 @@ func (s *Storage) UnfinishedPost(ctx context.Context, chatID int64) (postID int6
 	return row.SourcePostID, int(row.MessageID.Int64), true, nil
 }
 
-func (s *Storage) SetCommentsFinished(ctx context.Context, postID, chatID int64) error {
-	n, err := s.q.SetCommentsFinished(ctx, db.SetCommentsFinishedParams{SourcePostID: postID, ChatID: chatID})
+func (w *Wall) SetCommentsFinished(ctx context.Context, postID, chatID int64) error {
+	n, err := w.q.SetCommentsFinished(ctx, db.SetCommentsFinishedParams{SourceGroupID: w.sourceGroupID, SourcePostID: postID, ChatID: chatID})
 	if err != nil {
 		return fmt.Errorf("set comments finished: %w", err)
 	}
