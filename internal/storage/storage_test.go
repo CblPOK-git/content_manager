@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/cblpok-git/content_manager/internal/publisher"
@@ -50,20 +51,20 @@ func newTestStorage(t *testing.T) (testWall, int64) {
 	return testWall{s.Wall(testSourceGroupID), s}, chatID
 }
 
-// row reads the stored state of a post.
+// row is the stored state of a post or a comment.
 type row struct {
-	status    string
-	messageID *int64
-	errText   *string
-	sent      bool // sent_at is set
+	status     string
+	messageIDs []int64
+	errText    *string
+	sent       bool // sent_at is set
 }
 
 func readRow(t *testing.T, s testWall, postID, chatID int64) row {
 	t.Helper()
 	var r row
 	err := s.pool.QueryRow(context.Background(),
-		"SELECT status, message_id, error, sent_at IS NOT NULL FROM tg_posts WHERE source_post_id = $1 AND chat_id = $2",
-		postID, chatID).Scan(&r.status, &r.messageID, &r.errText, &r.sent)
+		"SELECT status, message_ids, error, sent_at IS NOT NULL FROM tg_posts WHERE source_post_id = $1 AND chat_id = $2",
+		postID, chatID).Scan(&r.status, &r.messageIDs, &r.errText, &r.sent)
 	if err != nil {
 		t.Fatalf("read row %d/%d: %v", postID, chatID, err)
 	}
@@ -78,7 +79,7 @@ func TestStartPost(t *testing.T) {
 		t.Fatalf("StartPost: %v", err)
 	}
 	r := readRow(t, s, 1, chat)
-	if r.status != "sending" || r.messageID != nil || r.errText != nil || r.sent {
+	if r.status != "sending" || len(r.messageIDs) != 0 || r.errText != nil || r.sent {
 		t.Errorf("row = %+v, want sending without message id, error, sent_at", r)
 	}
 
@@ -104,20 +105,28 @@ func TestMarkSent(t *testing.T) {
 	if err := s.StartPost(ctx, 1, chat); err != nil {
 		t.Fatalf("StartPost: %v", err)
 	}
-	if err := s.MarkSent(ctx, 1, chat, 42); err != nil {
+	if err := s.MarkSent(ctx, 1, chat, []int{42, 43}); err != nil {
 		t.Fatalf("MarkSent: %v", err)
 	}
 	r := readRow(t, s, 1, chat)
-	if r.status != "sent" || r.messageID == nil || *r.messageID != 42 || !r.sent {
-		t.Errorf("row = %+v, want sent with message id 42 and sent_at", r)
+	if r.status != "sent" || !slices.Equal(r.messageIDs, []int64{42, 43}) || !r.sent {
+		t.Errorf("row = %+v, want sent with message ids 42 and 43 and sent_at", r)
 	}
 
 	// only a post in sending state can be marked
-	if err := s.MarkSent(ctx, 1, chat, 43); err == nil {
+	if err := s.MarkSent(ctx, 1, chat, []int{50}); err == nil {
 		t.Error("MarkSent of a sent post: want error")
 	}
-	if err := s.MarkSent(ctx, 2, chat, 44); err == nil {
+	if err := s.MarkSent(ctx, 2, chat, []int{44}); err == nil {
 		t.Error("MarkSent of a post never started: want error")
+	}
+
+	// a sent post without messages is a mistake
+	if err := s.StartPost(ctx, 3, chat); err != nil {
+		t.Fatalf("StartPost: %v", err)
+	}
+	if err := s.MarkSent(ctx, 3, chat, nil); err == nil {
+		t.Error("MarkSent without message ids: want error")
 	}
 }
 
@@ -132,7 +141,7 @@ func TestMarkFailed(t *testing.T) {
 		t.Fatalf("MarkFailed: %v", err)
 	}
 	r := readRow(t, s, 1, chat)
-	if r.status != "failed" || r.errText == nil || *r.errText != "bad request: IMAGE_PROCESS_FAILED" || r.messageID != nil || r.sent {
+	if r.status != "failed" || r.errText == nil || *r.errText != "bad request: IMAGE_PROCESS_FAILED" || len(r.messageIDs) != 0 || r.sent {
 		t.Errorf("row = %+v, want failed with the error text", r)
 	}
 
@@ -163,7 +172,7 @@ func TestTakenPostIDs(t *testing.T) {
 			t.Fatalf("StartPost %d: %v", id, err)
 		}
 	}
-	if err := s.MarkSent(ctx, 20, chat, 1); err != nil {
+	if err := s.MarkSent(ctx, 20, chat, []int{1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkFailed(ctx, 30, chat, errors.New("x")); err != nil {
@@ -199,7 +208,7 @@ func TestMarkInterrupted(t *testing.T) {
 			t.Fatalf("StartPost %d: %v", id, err)
 		}
 	}
-	if err := s.MarkSent(ctx, 2, chat, 42); err != nil {
+	if err := s.MarkSent(ctx, 2, chat, []int{42}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkFailed(ctx, 3, chat, errors.New("own reason")); err != nil {
@@ -222,10 +231,10 @@ func TestMarkInterrupted(t *testing.T) {
 	}
 
 	// it may be in the channel or not: unknown, not failed
-	if r := readRow(t, s, 1, chat); r.status != "unknown" || r.errText == nil || r.messageID != nil || r.sent {
+	if r := readRow(t, s, 1, chat); r.status != "unknown" || r.errText == nil || len(r.messageIDs) != 0 || r.sent {
 		t.Errorf("stuck post = %+v, want unknown with a reason", r)
 	}
-	if r := readRow(t, s, 2, chat); r.status != "sent" || r.messageID == nil || *r.messageID != 42 {
+	if r := readRow(t, s, 2, chat); r.status != "sent" || !slices.Equal(r.messageIDs, []int64{42}) {
 		t.Errorf("sent post = %+v, want untouched", r)
 	}
 	if r := readRow(t, s, 3, chat); r.status != "failed" || r.errText == nil || *r.errText != "own reason" {
@@ -257,7 +266,7 @@ func TestDiscussionCopy(t *testing.T) {
 		t.Error("SetDiscussionCopy of a post in sending state: want error")
 	}
 
-	if err := s.MarkSent(ctx, 1, chat, 42); err != nil {
+	if err := s.MarkSent(ctx, 1, chat, []int{42}); err != nil {
 		t.Fatalf("MarkSent: %v", err)
 	}
 	// sent, but the copy is not caught yet
@@ -272,7 +281,7 @@ func TestDiscussionCopy(t *testing.T) {
 	if err != nil || !ok || id != 900 {
 		t.Errorf("DiscussionCopy = %d, %v, %v; want 900, true, nil", id, ok, err)
 	}
-	if r := readRow(t, s, 1, chat); r.status != "sent" || r.messageID == nil || *r.messageID != 42 {
+	if r := readRow(t, s, 1, chat); r.status != "sent" || !slices.Equal(r.messageIDs, []int64{42}) {
 		t.Errorf("row = %+v, want still sent with message id 42", r)
 	}
 }
@@ -282,8 +291,8 @@ func readComment(t *testing.T, s testWall, commentID, chatID int64) row {
 	t.Helper()
 	var r row
 	err := s.pool.QueryRow(context.Background(),
-		"SELECT status, message_id, error, sent_at IS NOT NULL FROM tg_comments WHERE source_comment_id = $1 AND chat_id = $2",
-		commentID, chatID).Scan(&r.status, &r.messageID, &r.errText, &r.sent)
+		"SELECT status, array_remove(ARRAY[message_id], NULL), error, sent_at IS NOT NULL FROM tg_comments WHERE source_comment_id = $1 AND chat_id = $2",
+		commentID, chatID).Scan(&r.status, &r.messageIDs, &r.errText, &r.sent)
 	if err != nil {
 		t.Fatalf("read comment %d/%d: %v", commentID, chatID, err)
 	}
@@ -298,7 +307,7 @@ func TestStartComment(t *testing.T) {
 		t.Fatalf("StartComment: %v", err)
 	}
 	r := readComment(t, s, 11, chat)
-	if r.status != "sending" || r.messageID != nil || r.errText != nil || r.sent {
+	if r.status != "sending" || len(r.messageIDs) != 0 || r.errText != nil || r.sent {
 		t.Errorf("row = %+v, want sending without message id, error, sent_at", r)
 	}
 
@@ -355,13 +364,13 @@ func TestMarkComment(t *testing.T) {
 	if err := s.MarkCommentSent(ctx, 11, chat, 42); err != nil {
 		t.Fatalf("MarkCommentSent: %v", err)
 	}
-	if r := readComment(t, s, 11, chat); r.status != "sent" || r.messageID == nil || *r.messageID != 42 || !r.sent {
+	if r := readComment(t, s, 11, chat); r.status != "sent" || !slices.Equal(r.messageIDs, []int64{42}) || !r.sent {
 		t.Errorf("sent comment = %+v, want sent with message id 42 and sent_at", r)
 	}
 	if err := s.MarkCommentFailed(ctx, 12, chat, errors.New("bad request")); err != nil {
 		t.Fatalf("MarkCommentFailed: %v", err)
 	}
-	if r := readComment(t, s, 12, chat); r.status != "failed" || r.errText == nil || *r.errText != "bad request" || r.messageID != nil {
+	if r := readComment(t, s, 12, chat); r.status != "failed" || r.errText == nil || *r.errText != "bad request" || len(r.messageIDs) != 0 {
 		t.Errorf("failed comment = %+v, want failed with the error text", r)
 	}
 
@@ -456,13 +465,13 @@ func TestCommentsOfPost(t *testing.T) {
 }
 
 // sendPost puts a post into the sent state.
-func sendPost(t *testing.T, s testWall, postID, chatID int64, messageID int) {
+func sendPost(t *testing.T, s testWall, postID, chatID int64, messageIDs ...int) {
 	t.Helper()
 	ctx := context.Background()
 	if err := s.StartPost(ctx, postID, chatID); err != nil {
 		t.Fatalf("StartPost %d: %v", postID, err)
 	}
-	if err := s.MarkSent(ctx, postID, chatID, messageID); err != nil {
+	if err := s.MarkSent(ctx, postID, chatID, messageIDs); err != nil {
 		t.Fatalf("MarkSent %d: %v", postID, err)
 	}
 }
@@ -501,11 +510,11 @@ func TestUnfinishedPost(t *testing.T) {
 	check("failed", 0, 0, false)
 
 	// the one sent first goes first, whatever the ids
-	sendPost(t, s, 30, chat, 101)
-	sendPost(t, s, 20, chat, 102)
+	sendPost(t, s, 30, chat, 101, 102, 103) // an album: its first message counts
+	sendPost(t, s, 20, chat, 104)
 	check("two unfinished", 30, 101, true)
 	finish(30)
-	check("first finished", 20, 102, true)
+	check("first finished", 20, 104, true)
 	finish(20)
 	check("all finished", 0, 0, false)
 }
@@ -523,7 +532,7 @@ func TestSetCommentsFinished(t *testing.T) {
 	if err := s.SetCommentsFinished(ctx, 1, chat); err == nil {
 		t.Error("post in sending state: want error")
 	}
-	if err := s.MarkSent(ctx, 1, chat, 42); err != nil {
+	if err := s.MarkSent(ctx, 1, chat, []int{42}); err != nil {
 		t.Fatalf("MarkSent: %v", err)
 	}
 	for range 2 { // the second time changes nothing and is not an error
@@ -531,7 +540,7 @@ func TestSetCommentsFinished(t *testing.T) {
 			t.Errorf("SetCommentsFinished: %v", err)
 		}
 	}
-	if r := readRow(t, s, 1, chat); r.status != "sent" || r.messageID == nil || *r.messageID != 42 {
+	if r := readRow(t, s, 1, chat); r.status != "sent" || !slices.Equal(r.messageIDs, []int64{42}) {
 		t.Errorf("row = %+v, want still sent with message id 42", r)
 	}
 }
@@ -550,7 +559,7 @@ func TestWallsShareChat(t *testing.T) {
 			t.Fatalf("%s wall: StartComment: %v", name, err)
 		}
 	}
-	if err := s.MarkSent(ctx, 1, chat, 42); err != nil {
+	if err := s.MarkSent(ctx, 1, chat, []int{42}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ok, err := other.UnfinishedPost(ctx, chat); ok || err != nil {
@@ -563,7 +572,7 @@ func TestWallsShareChat(t *testing.T) {
 	if n, err := s.MarkCommentsInterrupted(ctx, chat); n != 1 || err != nil {
 		t.Errorf("MarkCommentsInterrupted = %d, %v, want only its own 1", n, err)
 	}
-	if err := other.MarkSent(ctx, 1, chat, 43); err != nil {
+	if err := other.MarkSent(ctx, 1, chat, []int{43}); err != nil {
 		t.Errorf("the other wall cannot finish its post: %v", err)
 	}
 }

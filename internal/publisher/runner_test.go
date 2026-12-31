@@ -44,7 +44,7 @@ func (s *fakeRunStore) UnfinishedPost(ctx context.Context, chatID int64) (int64,
 	if chatID != testChannel || r == nil || r.status != "sent" || s.comments.finished {
 		return 0, 0, false, nil
 	}
-	return testPost, r.messageID, true, nil
+	return testPost, r.messageIDs[0], true, nil
 }
 
 // postSender gives every post the id testPostMsg, the one fakeWaiter knows.
@@ -53,9 +53,9 @@ type postSender struct {
 	err  error
 }
 
-func (s *postSender) Send(ctx context.Context, m render.Message) (int, error) {
+func (s *postSender) Send(ctx context.Context, m render.Message) ([]int, error) {
 	s.sent++
-	return testPostMsg, s.err
+	return []int{testPostMsg}, s.err
 }
 
 func TestRunOnce(t *testing.T) {
@@ -68,7 +68,7 @@ func TestRunOnce(t *testing.T) {
 	}
 	oldPost := func() *fakeStore {
 		s := newFakeStore()
-		s.rows[testPost] = &fakeRow{status: "sent", messageID: testPostMsg}
+		s.rows[testPost] = &fakeRow{status: "sent", messageIDs: []int{testPostMsg}}
 		return s
 	}
 

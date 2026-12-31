@@ -18,7 +18,7 @@ const postTimeout = 3 * time.Minute
 type RunStore interface {
 	MarkInterrupted(ctx context.Context, chatID int64) (int64, error)
 	MarkCommentsInterrupted(ctx context.Context, chatID int64) (int64, error)
-	UnfinishedPost(ctx context.Context, chatID int64) (postID int64, messageID int, ok bool, err error)
+	UnfinishedPost(ctx context.Context, chatID int64) (postID int64, firstMessageID int, ok bool, err error)
 }
 
 // Runner does the work of one run of the bot.

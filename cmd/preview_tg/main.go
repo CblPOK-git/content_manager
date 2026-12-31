@@ -95,16 +95,16 @@ func run(logger *slog.Logger) error {
 		}
 	}
 
-	msgID, err := telegram.NewRetrying(poster, 3, logger).Send(ctx, msg)
+	msgIDs, err := telegram.NewRetrying(poster, 3, logger).Send(ctx, msg)
 	if err != nil {
 		return fmt.Errorf("send post %d: %w", post.ID, err)
 	}
-	logger.Info("post sent", "post_id", post.ID, "kind", msg.Kind, "msg_id", msgID)
+	logger.Info("post sent", "post_id", post.ID, "kind", msg.Kind, "msg_ids", msgIDs)
 	if commenter == nil {
 		return nil
 	}
 
-	n, err := commenter.FinishPost(ctx, comments, post.ID, msgID)
+	n, err := commenter.FinishPost(ctx, comments, post.ID, msgIDs[0])
 	if err != nil {
 		return fmt.Errorf("%d comments sent, then: %w", n, err)
 	}

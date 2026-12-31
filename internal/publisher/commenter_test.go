@@ -126,12 +126,12 @@ type failingSender struct {
 	failErr error
 }
 
-func (s *failingSender) Send(ctx context.Context, m render.Message) (int, error) {
-	id, err := s.fakeSender.Send(ctx, m)
+func (s *failingSender) Send(ctx context.Context, m render.Message) ([]int, error) {
+	ids, err := s.fakeSender.Send(ctx, m)
 	if len(s.sent) == s.failAt {
-		return 0, s.failErr
+		return nil, s.failErr
 	}
-	return id, err
+	return ids, err
 }
 
 func newStore(copyID int) *fakeCommentStore {

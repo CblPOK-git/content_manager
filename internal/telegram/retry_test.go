@@ -61,19 +61,19 @@ func TestRetryDelay(t *testing.T) {
 }
 
 // scriptedSender returns the errors from its script one call at a time;
-// a nil error means success with message id 77.
+// a nil error means success with message ids 77 and 78.
 type scriptedSender struct {
 	script []error
 	calls  int
 }
 
-func (s *scriptedSender) Send(ctx context.Context, m render.Message) (int, error) {
+func (s *scriptedSender) Send(ctx context.Context, m render.Message) ([]int, error) {
 	err := s.script[s.calls]
 	s.calls++
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return 77, nil
+	return []int{77, 78}, nil
 }
 
 // newTestRetrying records the pauses instead of waiting.
@@ -97,9 +97,9 @@ func TestRetryingFirstTry(t *testing.T) {
 	next := &scriptedSender{script: []error{nil}}
 	r, slept := newTestRetrying(next, 3)
 
-	id, err := r.Send(context.Background(), render.Message{})
-	if err != nil || id != 77 {
-		t.Fatalf("Send = %d, %v; want 77, nil", id, err)
+	ids, err := r.Send(context.Background(), render.Message{})
+	if err != nil || !slices.Equal(ids, []int{77, 78}) {
+		t.Fatalf("Send = %v, %v; want [77 78], nil", ids, err)
 	}
 	if next.calls != 1 || len(*slept) != 0 {
 		t.Errorf("calls %d, pauses %v; want 1 call, no pauses", next.calls, *slept)
@@ -110,9 +110,9 @@ func TestRetryingSucceedsLater(t *testing.T) {
 	next := &scriptedSender{script: []error{errTooMany, errBadRequest, nil}}
 	r, slept := newTestRetrying(next, 3)
 
-	id, err := r.Send(context.Background(), render.Message{})
-	if err != nil || id != 77 {
-		t.Fatalf("Send = %d, %v; want 77, nil", id, err)
+	ids, err := r.Send(context.Background(), render.Message{})
+	if err != nil || !slices.Equal(ids, []int{77, 78}) {
+		t.Fatalf("Send = %v, %v; want [77 78], nil", ids, err)
 	}
 	want := []time.Duration{30 * time.Second, 5 * time.Second}
 	if !slices.Equal(*slept, want) {

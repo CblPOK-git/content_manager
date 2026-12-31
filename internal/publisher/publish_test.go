@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,9 +24,9 @@ type fakeStore struct {
 }
 
 type fakeRow struct {
-	status    string
-	messageID int
-	reason    string
+	status     string
+	messageIDs []int
+	reason     string
 }
 
 func newFakeStore(taken ...int64) *fakeStore {
@@ -55,12 +56,12 @@ func (s *fakeStore) StartPost(ctx context.Context, postID, chatID int64) error {
 	return nil
 }
 
-func (s *fakeStore) MarkSent(ctx context.Context, postID, chatID int64, messageID int) error {
+func (s *fakeStore) MarkSent(ctx context.Context, postID, chatID int64, messageIDs []int) error {
 	r, ok := s.rows[postID]
 	if !ok || r.status != "sending" {
 		return errors.New("no post in sending state")
 	}
-	r.status, r.messageID = "sent", messageID
+	r.status, r.messageIDs = "sent", messageIDs
 	return nil
 }
 
@@ -79,12 +80,12 @@ type fakeSender struct {
 	err  error // returned by Send when set
 }
 
-func (s *fakeSender) Send(ctx context.Context, m render.Message) (int, error) {
+func (s *fakeSender) Send(ctx context.Context, m render.Message) ([]int, error) {
 	s.sent = append(s.sent, m)
 	if s.err != nil {
-		return 0, s.err
+		return nil, s.err
 	}
-	return 100 + len(s.sent), nil // message ids 101, 102, ...
+	return []int{100 + len(s.sent)}, nil // message ids 101, 102, ...
 }
 
 func newTestPublisher(t *testing.T, store Store, sender Sender) *Poster {
@@ -117,7 +118,7 @@ func TestPublishNextSends(t *testing.T) {
 		t.Fatalf("sent %d messages, want 1", len(sender.sent))
 	}
 	r := store.rows[1]
-	if r == nil || r.status != "sent" || r.messageID != 101 {
+	if r == nil || r.status != "sent" || !slices.Equal(r.messageIDs, []int{101}) {
 		t.Errorf("row of post 1 = %+v, want sent with message id 101", r)
 	}
 	if len(store.rows) != 1 {

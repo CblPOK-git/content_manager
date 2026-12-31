@@ -12,14 +12,14 @@ import (
 type Store interface {
 	TakenPostIDs(ctx context.Context, chatID int64) (map[int64]bool, error)
 	StartPost(ctx context.Context, postID, chatID int64) error
-	MarkSent(ctx context.Context, postID, chatID int64, messageID int) error
+	MarkSent(ctx context.Context, postID, chatID int64, messageIDs []int) error
 	MarkFailed(ctx context.Context, postID, chatID int64, reason error) error
 }
 
-// Sender puts a message into a chat. Its error is ErrRefused when the message
-// surely did not get there.
+// Sender puts a message into a chat and returns its id; an album gets several,
+// in order. The error is ErrRefused when the message surely did not get there.
 type Sender interface {
-	Send(ctx context.Context, m render.Message) (int, error)
+	Send(ctx context.Context, m render.Message) ([]int, error)
 }
 
 // Poster publishes posts to the channel.
@@ -63,7 +63,7 @@ func (publ *Poster) PublishNext(ctx context.Context, posts []content.Post) (post
 		return fail(err)
 	}
 
-	msgID, err := publ.sender.Send(ctx, plan)
+	msgIDs, err := publ.sender.Send(ctx, plan)
 	if err != nil {
 		err = fmt.Errorf("send post %d: %w", postID, err)
 		// Without a clear refusal the post may be in the channel: it stays in
@@ -73,7 +73,7 @@ func (publ *Poster) PublishNext(ctx context.Context, posts []content.Post) (post
 		}
 		return fail(err)
 	}
-	err = publ.store.MarkSent(ctx, postID, publ.chatID, msgID)
+	err = publ.store.MarkSent(ctx, postID, publ.chatID, msgIDs)
 	if err != nil {
 		return postID, true, fmt.Errorf("mark sent: %w", err)
 	}

@@ -119,7 +119,7 @@ func (cm *Commenter) PublishComments(ctx context.Context, cs []content.Comment, 
 		msg := msgs[i]
 		msg.ReplyTo = ReplyTarget(c, sent, copyID)
 
-		replyMsgID, err := cm.sender.Send(ctx, msg)
+		replyMsgIDs, err := cm.sender.Send(ctx, msg)
 		if err != nil {
 			// Without a clear refusal the comment may be in the chat: it stays
 			// in sending, and the next run marks it unknown for a human to check.
@@ -131,6 +131,7 @@ func (cm *Commenter) PublishComments(ctx context.Context, cs []content.Comment, 
 			}
 			return commentsAmount, fmt.Errorf("send comment %d: %w", c.ID, err)
 		}
+		replyMsgID := replyMsgIDs[0] // replies to an album go to its first message
 		err = cm.store.MarkCommentSent(ctx, c.ID, cm.cfg.CommentsChatID, replyMsgID)
 		if err != nil {
 			return commentsAmount, fmt.Errorf("comment %d is sent as message %d: %w", c.ID, replyMsgID, err)

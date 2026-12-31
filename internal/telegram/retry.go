@@ -46,7 +46,7 @@ func refused(err error) bool {
 }
 
 type sender interface {
-	Send(ctx context.Context, m render.Message) (int, error)
+	Send(ctx context.Context, m render.Message) ([]int, error)
 }
 
 type Retrying struct {
@@ -65,28 +65,28 @@ func NewRetrying(next sender, attempts int, log *slog.Logger) *Retrying {
 	}
 }
 
-func (r *Retrying) Send(ctx context.Context, m render.Message) (int, error) {
+func (r *Retrying) Send(ctx context.Context, m render.Message) ([]int, error) {
 	for attempt := 1; ; attempt++ {
-		msgID, err := r.next.Send(ctx, m)
+		msgIDs, err := r.next.Send(ctx, m)
 		if err == nil {
-			return msgID, nil
+			return msgIDs, nil
 		}
 
 		delay, delayNeeded := retryDelay(err)
 		if !delayNeeded {
-			return 0, err
+			return nil, err
 		}
 
 		if attempt >= r.attempts {
-			return 0, fmt.Errorf("after %d attempts: %w", attempt, err)
+			return nil, fmt.Errorf("after %d attempts: %w", attempt, err)
 		}
 		if dl, hasDL := ctx.Deadline(); hasDL && time.Until(dl) < delay {
-			return 0, err
+			return nil, err
 		}
 		r.log.Warn("send failed, retrying", "attempt", attempt, "delay", delay, "err", err)
 		serr := r.sleep(ctx, delay)
 		if serr != nil {
-			return 0, errors.Join(err, serr)
+			return nil, errors.Join(err, serr)
 		}
 	}
 }

@@ -75,12 +75,12 @@ func (q *Queries) MessageFailed(ctx context.Context, arg MessageFailedParams) (i
 
 const messageSent = `-- name: MessageSent :execrows
 UPDATE tg_posts
-SET status = 'sent', message_id = $1, sent_at = now()
+SET status = 'sent', message_ids = $1, sent_at = now()
 WHERE source_group_id = $2 AND source_post_id = $3 AND chat_id = $4 AND status = 'sending'
 `
 
 type MessageSentParams struct {
-	MessageID     pgtype.Int8
+	MessageIds    []int64
 	SourceGroupID int64
 	SourcePostID  int64
 	ChatID        int64
@@ -88,7 +88,7 @@ type MessageSentParams struct {
 
 func (q *Queries) MessageSent(ctx context.Context, arg MessageSentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, messageSent,
-		arg.MessageID,
+		arg.MessageIds,
 		arg.SourceGroupID,
 		arg.SourcePostID,
 		arg.ChatID,
@@ -188,7 +188,7 @@ func (q *Queries) TouchedPostIDs(ctx context.Context, arg TouchedPostIDsParams) 
 }
 
 const unfinishedPost = `-- name: UnfinishedPost :one
-SELECT source_post_id, message_id FROM tg_posts
+SELECT source_post_id, message_ids[1]::bigint AS first_message_id FROM tg_posts
 WHERE source_group_id = $1 AND chat_id = $2 AND status = 'sent' AND NOT comments_finished
 ORDER BY sent_at
 LIMIT 1
@@ -200,13 +200,13 @@ type UnfinishedPostParams struct {
 }
 
 type UnfinishedPostRow struct {
-	SourcePostID int64
-	MessageID    pgtype.Int8
+	SourcePostID   int64
+	FirstMessageID int64
 }
 
 func (q *Queries) UnfinishedPost(ctx context.Context, arg UnfinishedPostParams) (UnfinishedPostRow, error) {
 	row := q.db.QueryRow(ctx, unfinishedPost, arg.SourceGroupID, arg.ChatID)
 	var i UnfinishedPostRow
-	err := row.Scan(&i.SourcePostID, &i.MessageID)
+	err := row.Scan(&i.SourcePostID, &i.FirstMessageID)
 	return i, err
 }

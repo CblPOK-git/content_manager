@@ -67,10 +67,15 @@ func (w *Wall) StartPost(ctx context.Context, postID, chatID int64) error {
 	return nil
 }
 
-func (w *Wall) MarkSent(ctx context.Context, postID, chatID int64, messageID int) error {
+// MarkSent stores the ids of all messages of the post: an album has several.
+func (w *Wall) MarkSent(ctx context.Context, postID, chatID int64, messageIDs []int) error {
+	ids := make([]int64, len(messageIDs))
+	for i, id := range messageIDs {
+		ids[i] = int64(id)
+	}
 	n, err := w.q.MessageSent(ctx, db.MessageSentParams{
 		SourceGroupID: w.sourceGroupID,
-		MessageID:     pgtype.Int8{Int64: int64(messageID), Valid: true},
+		MessageIds:    ids,
 		SourcePostID:  postID,
 		ChatID:        chatID,
 	})
@@ -242,7 +247,9 @@ func (w *Wall) CommentsOfPost(ctx context.Context, postID, chatID int64) (map[in
 	return res, nil
 }
 
-func (w *Wall) UnfinishedPost(ctx context.Context, chatID int64) (postID int64, messageID int, ok bool, err error) {
+// UnfinishedPost returns the oldest sent post whose comments are not all sent
+// yet, and its first message: that is the one the comments hang on.
+func (w *Wall) UnfinishedPost(ctx context.Context, chatID int64) (postID int64, firstMessageID int, ok bool, err error) {
 	row, err := w.q.UnfinishedPost(ctx, db.UnfinishedPostParams{SourceGroupID: w.sourceGroupID, ChatID: chatID})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -251,7 +258,7 @@ func (w *Wall) UnfinishedPost(ctx context.Context, chatID int64) (postID int64, 
 		return 0, 0, false, fmt.Errorf("unfinished post: %w", err)
 	}
 
-	return row.SourcePostID, int(row.MessageID.Int64), true, nil
+	return row.SourcePostID, int(row.FirstMessageID), true, nil
 }
 
 func (w *Wall) SetCommentsFinished(ctx context.Context, postID, chatID int64) error {

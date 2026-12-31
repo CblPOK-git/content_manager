@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,7 +27,7 @@ type capturedRequest struct {
 }
 
 // newFakeClient starts a fake Bot API server that records the request and
-// answers with message_id 42.
+// answers with message_id 42; an album gets 42 and 43.
 func newFakeClient(t *testing.T) (*Client, *capturedRequest) {
 	t.Helper()
 	got := &capturedRequest{files: map[string]string{}, filenames: map[string]string{}}
@@ -51,7 +52,7 @@ func newFakeClient(t *testing.T) (*Client, *capturedRequest) {
 		w.Header().Set("Content-Type", "application/json")
 		msg := `{"message_id":42,"date":1,"chat":{"id":-100,"type":"channel"}}`
 		if got.method == "sendMediaGroup" {
-			msg = "[" + msg + "]" // an album is a list of messages
+			msg = "[" + msg + "," + strings.Replace(msg, "42", "43", 1) + "]" // an album is a list of messages
 		}
 		io.WriteString(w, `{"ok":true,"result":`+msg+`}`)
 	}))
@@ -287,8 +288,16 @@ func TestSendReplyAndHTML(t *testing.T) {
 			c, got := newFakeClient(t)
 			m := render.Message{Kind: tt.kind, Text: "TEXT", Files: tt.files}
 
-			if _, err := c.Send(context.Background(), m); err != nil {
+			ids, err := c.Send(context.Background(), m)
+			if err != nil {
 				t.Fatalf("Send: %v", err)
+			}
+			want := []int{42}
+			if tt.kind == render.KindAlbum {
+				want = []int{42, 43}
+			}
+			if !slices.Equal(ids, want) {
+				t.Errorf("ids = %v, want %v", ids, want)
 			}
 			if got.method != tt.method {
 				t.Errorf("method = %q, want %q", got.method, tt.method)

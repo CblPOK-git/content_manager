@@ -27,9 +27,9 @@ func TestPickComments(t *testing.T) {
 
 type fakeTelegram struct{ replyTo []int }
 
-func (f *fakeTelegram) Send(ctx context.Context, m render.Message) (int, error) {
+func (f *fakeTelegram) Send(ctx context.Context, m render.Message) ([]int, error) {
 	f.replyTo = append(f.replyTo, m.ReplyTo)
-	return 100 + len(f.replyTo), nil
+	return []int{100 + len(f.replyTo)}, nil
 }
 
 func (f *fakeTelegram) WaitDiscussionCopy(ctx context.Context, channelMsgID int) (int, error) {

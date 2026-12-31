@@ -203,12 +203,12 @@ func (c *Client) sendDocument(ctx context.Context, m render.Message) (int, error
 	return msg.ID, nil
 }
 
-func (c *Client) sendAlbum(ctx context.Context, m render.Message) (int, error) {
+func (c *Client) sendAlbum(ctx context.Context, m render.Message) ([]int, error) {
 	var media []models.InputMedia
 	for i, file := range m.Files {
 		f, err := os.Open(file.Path)
 		if err != nil {
-			return 0, fmt.Errorf("open album file: %w", err)
+			return nil, fmt.Errorf("open album file: %w", err)
 		}
 		defer f.Close()
 
@@ -225,12 +225,12 @@ func (c *Client) sendAlbum(ctx context.Context, m render.Message) (int, error) {
 		case render.MediaVideo:
 			info, err := videoInfo(f)
 			if err != nil {
-				return 0, err
+				return nil, err
 			}
 			media = append(media, &models.InputMediaVideo{Media: attach, MediaAttachment: f, Caption: itemCaption, ParseMode: parseMode(m),
 				Width: info.Width, Height: info.Height, Duration: info.Seconds})
 		default:
-			return 0, fmt.Errorf("got wrong type %s in photo+video album", file.Type)
+			return nil, fmt.Errorf("got wrong type %s in photo+video album", file.Type)
 
 		}
 	}
@@ -242,10 +242,14 @@ func (c *Client) sendAlbum(ctx context.Context, m render.Message) (int, error) {
 	})
 
 	if err != nil {
-		return 0, fmt.Errorf("send album: %w", err)
+		return nil, fmt.Errorf("send album: %w", err)
 	}
 
-	return msgs[0].ID, nil
+	ids := make([]int, len(msgs))
+	for i, msg := range msgs {
+		ids[i] = msg.ID
+	}
+	return ids, nil
 }
 
 // sendRich sends a rich message (Bot API 10.1+). The text is rich markdown, or
@@ -316,36 +320,44 @@ func (c *Client) sendRich(ctx context.Context, m render.Message) (int, error) {
 	return msg.ID, nil
 }
 
-// Send sends the message and returns its id. The error is publisher.ErrRefused
-// when Telegram surely rejected the message.
-func (c *Client) Send(ctx context.Context, msgPlan render.Message) (int, error) {
-	msgID := 0
-	var err error
-	switch msgPlan.Kind {
-	case render.KindText:
-		msgID, err = c.sendText(ctx, msgPlan)
-	case render.KindPhoto:
-		msgID, err = c.sendPhoto(ctx, msgPlan)
-	case render.KindVideo:
-		msgID, err = c.sendVideo(ctx, msgPlan)
-	case render.KindAudio:
-		msgID, err = c.sendAudio(ctx, msgPlan)
-	case render.KindAnimation:
-		msgID, err = c.sendAnimation(ctx, msgPlan)
-	case render.KindDocument:
-		msgID, err = c.sendDocument(ctx, msgPlan)
-	case render.KindAlbum:
-		msgID, err = c.sendAlbum(ctx, msgPlan)
-	case render.KindRich:
-		msgID, err = c.sendRich(ctx, msgPlan)
-	default:
-		return 0, fmt.Errorf("attachment type is not supported yet")
-	}
+// Send sends the message and returns its id, or the ids of all messages of an
+// album. The error is publisher.ErrRefused when Telegram surely rejected it.
+func (c *Client) Send(ctx context.Context, msgPlan render.Message) ([]int, error) {
+	ids, err := c.sendByKind(ctx, msgPlan)
 	if refused(err) {
-		return 0, fmt.Errorf("send tg msg: %w: %w", publisher.ErrRefused, err)
+		return nil, fmt.Errorf("send tg msg: %w: %w", publisher.ErrRefused, err)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("send tg msg: %w", err)
+		return nil, fmt.Errorf("send tg msg: %w", err)
 	}
-	return msgID, nil
+	return ids, nil
+}
+
+func (c *Client) sendByKind(ctx context.Context, msgPlan render.Message) ([]int, error) {
+	var send func(context.Context, render.Message) (int, error)
+	switch msgPlan.Kind {
+	case render.KindAlbum:
+		return c.sendAlbum(ctx, msgPlan)
+	case render.KindText:
+		send = c.sendText
+	case render.KindPhoto:
+		send = c.sendPhoto
+	case render.KindVideo:
+		send = c.sendVideo
+	case render.KindAudio:
+		send = c.sendAudio
+	case render.KindAnimation:
+		send = c.sendAnimation
+	case render.KindDocument:
+		send = c.sendDocument
+	case render.KindRich:
+		send = c.sendRich
+	default:
+		return nil, fmt.Errorf("attachment type is not supported yet")
+	}
+	id, err := send(ctx, msgPlan)
+	if err != nil {
+		return nil, err
+	}
+	return []int{id}, nil
 }
